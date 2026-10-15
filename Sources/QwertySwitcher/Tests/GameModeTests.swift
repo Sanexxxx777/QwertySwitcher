@@ -137,6 +137,34 @@ enum GameModeReleaseGuardTests {
             } else {
                 TestRunner.assertTrue(false, "gameMode.note(.longRun) line not found — test needs updating")
             }
+
+            // Quiet exit (15.10.2026): a held letter refreshes GAME from the
+            // autorepeat branch itself — the note(.heldKeys) sites sit behind
+            // canAutoCorrect, which GAME switches off.
+            TestRunner.assertEqual(
+                SourceContract.occurrences(of: "gameMode.noteHeldKey()", in: kmText), 1,
+                "exactly one gameMode.noteHeldKey() call site"
+            )
+            if let block = SourceContract.block(startingAt: "if event.autorepeat != 0 {", in: kmText) {
+                TestRunner.assertTrue(
+                    block.contains("gameMode.noteHeldKey()"),
+                    "gameMode.noteHeldKey() runs inside the autorepeat branch, outside any canAutoCorrect gate"
+                )
+            } else {
+                TestRunner.assertTrue(false, "autorepeat branch not found — test needs updating")
+            }
+        }
+
+        // Menu «Автопереключение» ON releases a GAME verdict (15.10.2026).
+        if let sbText = SourceContract.require("UI/StatusBarController.swift", "Game mode release guards") {
+            if let body = SourceContract.body(ofFunction: "@objc private func toggleAutoSwitch(", in: sbText) {
+                TestRunner.assertTrue(
+                    body.contains("releaseFrontmost(reason: \"menu\")"),
+                    "toggleAutoSwitch releases the frontmost GAME when switching auto-switch ON"
+                )
+            } else {
+                TestRunner.assertTrue(false, "toggleAutoSwitch not found — test needs updating")
+            }
         }
 
         // 3) Double Shift's game-mode release hatch: a blocked first press
@@ -503,6 +531,95 @@ enum GameModeStateTests {
             state.noteActivation(bundleID: bundleID, infoDictionary: nil, bundlePath: nil)
             TestRunner.assertTrue(
                 state.noteDoubleShiftWhileActive(), "outside GAME, Double Shift is never blocked by this method"
+            )
+        }
+
+        // Quiet exit (field 15.10.2026): a behavioral verdict lapses after 20s
+        // with no clue; the lapse is lazy, read-time.
+        do {
+            let clock = GameModeTestClock(t0)
+            let (state, suite) = freshState(now: { clock.date })
+            defer { TestRunner.discardDefaultsSuite(suite) }
+            let bundleID = "com.example.quiet"
+            state.noteActivation(bundleID: bundleID, infoDictionary: nil, bundlePath: nil)
+            state.note(.heldKeys)
+            clock.advance(19)
+            TestRunner.assertTrue(state.isActive(bundleID: bundleID), "19s without a clue: still GAME")
+            clock.advance(2)
+            TestRunner.assertTrue(!state.isActive(bundleID: bundleID), "21s without a clue: a behavioral GAME lapses")
+            TestRunner.assertTrue(state.recognizedGames.isEmpty, "a lapsed verdict leaves the recognized-games list")
+            state.note(.heldKeys)
+            TestRunner.assertTrue(state.isActive(bundleID: bundleID), "one fresh clue re-enters GAME after the lapse")
+        }
+
+        // A held letter while in GAME refreshes the quiet clock.
+        do {
+            let clock = GameModeTestClock(t0)
+            let (state, suite) = freshState(now: { clock.date })
+            defer { TestRunner.discardDefaultsSuite(suite) }
+            let bundleID = "com.example.quietrefresh"
+            state.noteActivation(bundleID: bundleID, infoDictionary: nil, bundlePath: nil)
+            state.note(.longRun)
+            clock.advance(15)
+            state.noteHeldKey()
+            clock.advance(15)
+            TestRunner.assertTrue(
+                state.isActive(bundleID: bundleID), "30s after entry but 15s after a held letter: still GAME"
+            )
+            clock.advance(6)
+            TestRunner.assertTrue(!state.isActive(bundleID: bundleID), "21s after the last held letter: lapsed")
+        }
+
+        // noteHeldKey never enters GAME and never revives a lapsed verdict.
+        do {
+            let clock = GameModeTestClock(t0)
+            let (state, suite) = freshState(now: { clock.date })
+            defer { TestRunner.discardDefaultsSuite(suite) }
+            let bundleID = "com.example.heldnoentry"
+            state.noteActivation(bundleID: bundleID, infoDictionary: nil, bundlePath: nil)
+            state.noteHeldKey()
+            TestRunner.assertTrue(!state.isActive(bundleID: bundleID), "a held letter alone does not enter GAME")
+            state.note(.heldKeys)
+            clock.advance(25)
+            state.noteHeldKey()
+            TestRunner.assertTrue(
+                !state.isActive(bundleID: bundleID), "a held letter after the lapse does not revive the old verdict"
+            )
+        }
+
+        // A declared game never lapses — also after a prose exit and a
+        // behavioral re-entry.
+        do {
+            let clock = GameModeTestClock(t0)
+            let (state, suite) = freshState(now: { clock.date })
+            defer { TestRunner.discardDefaultsSuite(suite) }
+            let bundleID = "com.example.declaredquiet"
+            state.noteActivation(bundleID: bundleID, infoDictionary: declaredInfo, bundlePath: nil)
+            clock.advance(10 * 60)
+            TestRunner.assertTrue(state.isActive(bundleID: bundleID), "a declared game is still GAME after 10 quiet minutes")
+            state.noteProseWord(isDictionaryWord: true, len: 4, hasHeldKeys: false)
+            state.noteProseWord(isDictionaryWord: true, len: 4, hasHeldKeys: false)
+            TestRunner.assertTrue(!state.isActive(bundleID: bundleID), "prose still exits a declared game")
+            state.note(.heldKeys)
+            clock.advance(60)
+            TestRunner.assertTrue(
+                state.isActive(bundleID: bundleID), "a declared game re-entered by behavior does not lapse either"
+            )
+        }
+
+        // Menu «Автопереключение» ON releases the frontmost GAME, without a denial.
+        do {
+            let clock = GameModeTestClock(t0)
+            let (state, suite) = freshState(now: { clock.date })
+            defer { TestRunner.discardDefaultsSuite(suite) }
+            let bundleID = "com.example.menurelease"
+            state.noteActivation(bundleID: bundleID, infoDictionary: nil, bundlePath: nil)
+            state.note(.heldKeys)
+            state.releaseFrontmost(reason: "menu")
+            TestRunner.assertTrue(!state.isActive(bundleID: bundleID), "the menu release leaves GAME")
+            state.note(.heldKeys)
+            TestRunner.assertTrue(
+                state.isActive(bundleID: bundleID), "the menu release is not a denial: a fresh clue re-enters GAME"
             )
         }
     }

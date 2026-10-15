@@ -397,7 +397,13 @@ extension KeyboardMonitor {
             // that landed with the OS autorepeat flag set — a game control
             // held down, not a human typing. Reset alongside `runKeystrokes`/
             // `buffer` at all 7 sites above.
-            if event.autorepeat != 0 { wordAutorepeatCount += 1 }
+            // The same held letter keeps an active GAME alive (quiet exit,
+            // `GameModeState.noteHeldKey`) — the `note(.heldKeys)` below runs
+            // only while correction is on, and GAME is what turns it off.
+            if event.autorepeat != 0 {
+                wordAutorepeatCount += 1
+                gameMode.noteHeldKey()
+            }
             if InputBuffer.isAlphabetAmbiguous(keycode) { lastAmbiguousKeyIndex = buffer.count }
             // Instant correction fires MID-word, before the evidence is in. It
             // has its own, looser scorer, so while an alphabet-ambiguous key is

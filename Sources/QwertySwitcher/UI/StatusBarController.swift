@@ -459,6 +459,9 @@ final class StatusBarController {
         prefsService.isAutoSwitchEnabled.toggle()
         let enabled = prefsService.isAutoSwitchEnabled
         DebugLog.shared.log("UI", "auto-switch → \(enabled ? "ON" : "OFF") (menu)")
+        // Switching it ON is a request for correction in THIS app — a game
+        // verdict would silently keep it off (field 15.10.2026).
+        if enabled { GameModeState.shared.releaseFrontmost(reason: "menu") }
         // Title/state ("Автопереключение: …") is recomputed by rebuildMenu(), which
         // the .autoSwitchToggled observer already triggers via refreshMenu().
         NotificationCenter.default.post(name: .autoSwitchToggled, object: nil)

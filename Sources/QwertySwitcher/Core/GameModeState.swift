@@ -112,6 +112,12 @@ final class GameModeState {
         /// app was in GAME and got blocked (see `noteDoubleShiftWhileActive`).
         /// `nil` once matched by a release within `doubleShiftReleaseWindow`.
         var lastBlockedDoubleShiftAt: Date?
+        /// Last behavioral clue (`note(_:)`, or a held letter while in GAME
+        /// via `noteHeldKey`) — the clock of the quiet exit (`quietExit`).
+        var lastClueAt: Date?
+        /// Layer 0 verdict from the latest activation. A declared game that
+        /// re-enters GAME by behavior stays `.declared`: it never lapses.
+        var isDeclared = false
     }
 
     private let defaults: UserDefaults
@@ -142,6 +148,14 @@ final class GameModeState {
     /// Double Shift pressed twice within this window while GAME is active
     /// releases it back to TYPING — see `noteDoubleShiftWhileActive`.
     private let doubleShiftReleaseWindow: TimeInterval = 8
+    /// A behavioral GAME verdict lapses to TYPING after this long without a
+    /// clue. Field 15.10.2026: held letters in a 3D preview inside a chat app
+    /// kept GAME on for 5.5 min after the walking ended — the next sentence
+    /// had typos (1 dictionary word of 4), two Double Shifts landed 22 s
+    /// apart. A real game holds a movement key every few seconds (each one
+    /// refreshes the clock via `noteHeldKey`), and one fresh clue re-enters
+    /// GAME at once. Declared games never lapse.
+    private let quietExit: TimeInterval = 20
 
     private var states: [String: BundleState] = [:]
     private var deniedSet: Set<String> = []
@@ -214,8 +228,9 @@ final class GameModeState {
         var state = states[bundleID] ?? BundleState()
         state.deactivatedAt = nil
         let wasGame = isGameMode(state.mode)
+        state.isDeclared = GameAppProbe.declaredGame(infoDictionary: infoDictionary, bundlePath: bundlePath)
 
-        if GameAppProbe.declaredGame(infoDictionary: infoDictionary, bundlePath: bundlePath) {
+        if state.isDeclared {
             state.mode = .game(source: .declared)
             state.proseWordCount = 0
             state.proseWindowStart = nil
@@ -241,17 +256,33 @@ final class GameModeState {
     func note(_ evidence: Evidence) {
         guard let bundleID = currentAppBundleID, !deniedSet.contains(bundleID) else { return }
         guard !LanguageDetector.isTerminalBundle(bundleID) else { return }
+        lapseIfQuiet(bundleID)
         var state = states[bundleID] ?? BundleState()
         state.proseWordCount = 0
         state.proseWindowStart = nil
+        state.lastClueAt = now()
         let wasGame = isGameMode(state.mode)
         if !wasGame {
-            state.mode = .game(source: .behavioral)
+            state.mode = .game(source: state.isDeclared ? .declared : .behavioral)
         }
         states[bundleID] = state
         if !wasGame {
             log("game mode ON app=\(bundleID) src=behavior ev=\(evidence.rawValue)")
         }
+    }
+
+    /// A held (autorepeat) letter while the frontmost app is in GAME keeps a
+    /// behavioral verdict alive (`quietExit`). `note(.heldKeys)` can't do
+    /// this: its call sites run only while correction is allowed, and GAME is
+    /// exactly what disallows it. A verdict already past `quietExit` is left
+    /// to `lapseIfQuiet` — a held key re-enters through `note(_:)`, logged.
+    func noteHeldKey() {
+        guard let bundleID = currentAppBundleID, var state = states[bundleID],
+              isGameMode(state.mode) else { return }
+        let t = now()
+        guard !isQuiet(state, at: t) else { return }
+        state.lastClueAt = t
+        states[bundleID] = state
     }
 
     /// Notes a word crossing the boundary while the frontmost app is in
@@ -318,8 +349,12 @@ final class GameModeState {
 
     // MARK: - Queries
 
+    /// Also applies the quiet exit (`lapseIfQuiet`): a lazy read-time check
+    /// instead of a timer. Callers are main-thread only (tap callback, menu
+    /// health timer, updater's main-queue checks).
     func isActive(bundleID: String?) -> Bool {
         guard isEnabled(), let bundleID, !deniedSet.contains(bundleID) else { return false }
+        lapseIfQuiet(bundleID)
         guard let state = states[bundleID] else { return false }
         if let deactivatedAt = state.deactivatedAt, now().timeIntervalSince(deactivatedAt) > ttl {
             return false
@@ -337,9 +372,23 @@ final class GameModeState {
     /// `states`). Pure read of existing state, no automaton change. Sorted
     /// for stable UI ordering.
     var recognizedGames: [String] {
-        states.compactMap { bundleID, state in
-            isGameMode(state.mode) ? bundleID : nil
+        let t = now()
+        return states.compactMap { bundleID, state in
+            isGameMode(state.mode) && !isQuiet(state, at: t) ? bundleID : nil
         }.sorted()
+    }
+
+    // MARK: - Release (UI/menu action — not hot path)
+
+    /// The owner switched «Автопереключение» ON from the menu while the
+    /// frontmost app is in GAME: correction is wanted back, so the app leaves
+    /// GAME → TYPING. Not a denial — nothing persists, one fresh clue
+    /// re-enters GAME. Field 15.10.2026: menu OFF→ON was the owner's first
+    /// move and changed nothing.
+    func releaseFrontmost(reason: String) {
+        guard let bundleID = currentAppBundleID, let state = states[bundleID],
+              isGameMode(state.mode) else { return }
+        leaveGame(bundleID, reason: reason)
     }
 
     // MARK: - Denial (UI/menu action — not hot path)
@@ -361,6 +410,31 @@ final class GameModeState {
     private func isGameMode(_ mode: Mode) -> Bool {
         if case .game = mode { return true }
         return false
+    }
+
+    /// A behavioral GAME verdict with no clue for longer than `quietExit`.
+    private func isQuiet(_ state: BundleState, at t: Date) -> Bool {
+        guard case .game(source: .behavioral) = state.mode, let lastClueAt = state.lastClueAt else { return false }
+        return t.timeIntervalSince(lastClueAt) > quietExit
+    }
+
+    private func lapseIfQuiet(_ bundleID: String) {
+        guard let state = states[bundleID], let lastClueAt = state.lastClueAt else { return }
+        let t = now()
+        guard isQuiet(state, at: t) else { return }
+        leaveGame(bundleID, reason: "quiet idle=\(Int(t.timeIntervalSince(lastClueAt)))s")
+    }
+
+    /// GAME → TYPING for the quiet and menu exits (same resets as the prose
+    /// and Double Shift exits).
+    private func leaveGame(_ bundleID: String, reason: String) {
+        guard var state = states[bundleID] else { return }
+        state.mode = .typing
+        state.proseWordCount = 0
+        state.proseWindowStart = nil
+        state.lastBlockedDoubleShiftAt = nil
+        states[bundleID] = state
+        log("game mode OFF app=\(bundleID) reason=\(reason)")
     }
 
     /// Marks `bundleID` as no longer frontmost and starts its TTL clock. No
