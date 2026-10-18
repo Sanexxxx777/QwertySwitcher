@@ -53,6 +53,22 @@ final class SwitchUndoManager {
         return true
     }
 
+    /// The boundary that closed an instant-corrected word: instant records with no trailing
+    /// (it fires mid-word), and if it fired on the LAST letter the trigger now follows the word.
+    func appendTrailing(_ trigger: String) {
+        guard let c = lastCorrection else { return }
+        lastCorrection = Correction(
+            originalKeycodes: c.originalKeycodes,
+            originalWord: c.originalWord,
+            correctedWord: c.correctedWord,
+            trailing: (c.trailing ?? "") + trigger,
+            originalTrailing: (c.originalTrailing ?? "") + trigger,
+            originalLayoutID: c.originalLayoutID,
+            targetLayoutID: c.targetLayoutID,
+            extendedAcrossSpace: c.extendedAcrossSpace
+        )
+    }
+
     /// Puts a consumed record back (the undo's layout switch failed, nothing changed on screen).
     func restore(_ correction: Correction) {
         lastCorrection = correction

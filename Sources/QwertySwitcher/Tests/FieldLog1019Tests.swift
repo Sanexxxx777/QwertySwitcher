@@ -40,11 +40,12 @@ enum FieldLog1019Tests {
         let originalLayout = inputSources.currentLayout
         defer { if let originalLayout { inputSources.switchTo(originalLayout) } }
 
-        func harness(on layout: KeyboardLayout, instant: Bool = true) -> KeyboardMonitorHarness {
+        func harness(on layout: KeyboardLayout, instant: Bool = true, smartCase: Bool = false) -> KeyboardMonitorHarness {
             inputSources.switchTo(layout)
             let h = KeyboardMonitorHarness(dictionary: dictionary, inputSources: inputSources)
             h.prefs.isAutoSwitchEnabled = true
             h.prefs.isInstantCorrectionEnabled = instant
+            h.prefs.isSmartCaseEnabled = smartCase
             h.prefs.isYoficatorEnabled = false
             h.prefs.activeLayoutIDs = [enLayout.id, ruLayout.id]
             h.exceptions.appExceptions = []
@@ -60,15 +61,30 @@ enum FieldLog1019Tests {
         }
 
         // --- 1: «Что» with a late Shift, first word in the field ----------------
+        // The case fix follows the owner's SmartCase setting (review 19.10: always-on normalisation
+        // turned typed tokens like «ЩФгер» into "Oauth").
         do {
-            let h = harness(on: enLayout)
+            let h = harness(on: enLayout, smartCase: true)
             guard type(h, "xnj", capitals: 2) else { return TestRunner.assertTrue(false, "EN fixture types 'xnj'") }
             h.press(49)
             TestRunner.assertEqual(h.screen, "Что ", "late-Shift \"XNj\" becomes «Что» with one capital")
         }
-        // --- 1b: a long word, fixed mid-word by instant correction ------------
+        do {
+            let h = harness(on: enLayout, smartCase: false)
+            guard type(h, "xnj", capitals: 2) else { return TestRunner.assertTrue(false, "EN fixture types 'xnj'") }
+            h.press(49)
+            TestRunner.assertEqual(h.screen, "ЧТо ", "SmartCase off: the layout is fixed, the typed case is kept")
+        }
         do {
             let h = harness(on: enLayout)
+            h.prefs.isAutoSwitchEnabled = false
+            guard type(h, "xnj", capitals: 2) else { return TestRunner.assertTrue(false, "EN fixture types 'xnj'") }
+            TestRunner.assertTrue(h.monitor.swapLastWordInBuffer(), "Double Shift converts")
+            TestRunner.assertEqual(h.screen, "ЧТо", "Double Shift stays literal: it keeps the typed case")
+        }
+        // --- 1b: a long word, fixed mid-word by instant correction ------------
+        do {
+            let h = harness(on: enLayout, smartCase: true)
             guard type(h, "ghjdthm", capitals: 2) else { return TestRunner.assertTrue(false, "EN fixture types 'ghjdthm'") }
             h.press(49)
             TestRunner.assertEqual(h.screen, "Проверь ", "late-Shift \"GHjdthm\" becomes «Проверь»")
@@ -104,16 +120,73 @@ enum FieldLog1019Tests {
             guard type(h, "s") else { return TestRunner.assertTrue(false, "fixture types 's'") }
             TestRunner.assertEqual(h.screen, "ты", "the first letter follows the flip: «ты», not «nы»")
         }
-        // The flip goes the other way (05:33: «я» typed on RU, Telegram restored EN): a burst that
-        // is already a word where it was typed is left alone.
+        // The flip goes the other way (05:33: Telegram restored EN while the owner typed Russian).
+        // The retype keeps the whole word in ONE layout and one buffer: a real word heals at its
+        // boundary, a short one stays consistent for one Double Shift — never mixed «кfr».
         do {
             let h = harness(on: ruLayout, instant: false)
             h.monitor.focusedTextProvider = { [unowned h] in (h.screen, h.screen.utf16.count) }
             h.activateApp()
-            guard type(h, "z") else { return TestRunner.assertTrue(false, "fixture types «я»") }
+            guard type(h, "g") else { return TestRunner.assertTrue(false, "fixture types «п»") }
             h.externalLayoutChange(to: enLayout)
-            TestRunner.assertEqual(h.invocationCount, 0, "«я» is a word as typed — no retype")
-            TestRunner.assertEqual(h.screen, "я", "screen untouched")
+            Thread.sleep(forTimeInterval: 0.25) // a human types the rest after the 0.2 s cooldown
+            guard type(h, "hbdtn") else { return TestRunner.assertTrue(false, "fixture types 'hbdtn'") }
+            h.press(49)
+            TestRunner.assertEqual(h.screen, "привет ", "«п» + flip to EN + \"hbdtn\" heals to «привет»")
+        }
+        do {
+            let h = harness(on: ruLayout, instant: false)
+            h.monitor.focusedTextProvider = { [unowned h] in (h.screen, h.screen.utf16.count) }
+            h.activateApp()
+            guard type(h, "r") else { return TestRunner.assertTrue(false, "fixture types «к»") }
+            h.externalLayoutChange(to: enLayout)
+            guard type(h, "fr") else { return TestRunner.assertTrue(false, "fixture types 'fr'") }
+            TestRunner.assertTrue(!LanguageDetector.isMixedScript(h.screen), "a short word stays in one alphabet (\(h.screen)), not «кfr»")
+            TestRunner.assertTrue(h.monitor.swapLastWordInBuffer(), "one Double Shift converts the whole word")
+            TestRunner.assertEqual(h.screen, "как", "…to «как»")
+        }
+
+        // --- 5: undo of an INSTANT correction fired on the last letter ----------
+        // Review 19.10: the word's own Space never reached the record, so after a second Space
+        // undo erased one character short and ate the word. The word is picked so that instant
+        // fires exactly on its last letter (a later letter would end the undo transaction).
+        let analyzer = InstantCorrectionAnalyzer(dictionary: dictionary)
+        let lastLetterWord = ["yflj", "ntrcn", "lfdfq", "ckjdj", "vtyz", "ndjq", "ghbdtn", "cgfcb,j"].first { w in
+            guard let s = InstantCorrectionFixtures.keystrokes(for: w, reverse: enReverse) else { return false }
+            return InstantCorrectionFixtures.firedAt(
+                strokes: s, wrongLayout: enLayout, otherLayouts: [ruLayout], analyzer: analyzer, inputSources: inputSources
+            ) == s.count
+        }
+        if let w = lastLetterWord, let strokes = InstantCorrectionFixtures.keystrokes(for: w, reverse: enReverse) {
+            let ru = inputSources.convertKeystrokes(strokes, toLayout: ruLayout)
+            do {
+                let h = harness(on: enLayout)
+                _ = type(h, w)
+                h.press(49)
+                TestRunner.assertEqual(h.screen, ru + " ", "sanity: instant correction of \(w)")
+                TestRunner.assertTrue(h.monitor.undoLastCorrection(), "instant correction + Space is undoable")
+                TestRunner.assertEqual(h.screen, w + " ", "undo covers the word's own Space")
+            }
+            do {
+                let h = harness(on: enLayout)
+                _ = type(h, w)
+                h.press(49)
+                h.press(49)
+                if h.monitor.undoLastCorrection() {
+                    TestRunner.assertEqual(h.screen, w + "  ", "two Spaces: undo erases exactly the word and both gaps")
+                } else {
+                    TestRunner.assertEqual(h.screen, ru + "  ", "or refuses, leaving the text intact")
+                }
+            }
+            do {
+                // Enter after it (in a chat: message sent) — undo must not erase anything.
+                let h = harness(on: enLayout)
+                _ = type(h, w)
+                h.press(36)
+                TestRunner.assertTrue(!h.monitor.undoLastCorrection(), "Enter after the corrected word ends the undo transaction")
+            }
+        } else {
+            TestRunner.assertTrue(false, "a word whose instant correction fires on its last letter exists in the candidate list")
         }
 
         // --- 3: «correction, Space, Double Shift» undoes the correction -----------
@@ -141,6 +214,15 @@ enum FieldLog1019Tests {
             TestRunner.assertEqual(h.screen, "привет мир црфе, ", "undo restores the word, the comma AS TYPED and the Space")
         } else {
             TestRunner.assertTrue(false, "fixtures type «привет мир what»")
+        }
+        if let h = correctedAtComma() {
+            h.prefs.isSmartCaseEnabled = true
+            h.press(49)
+            _ = h.monitor.undoLastCorrection()
+            Thread.sleep(forTimeInterval: 0.25) // past the 0.2 s post-replacement cooldown, like a human
+            guard type(h, "lfktt") else { return TestRunner.assertTrue(false, "fixture types «далее»") }
+            h.press(49)
+            TestRunner.assertEqual(h.screen, "привет мир црфе, далее ", "after undo the comma ends no sentence — no capital")
         }
         if let h = correctedAtComma() {
             TestRunner.assertTrue(h.monitor.undoLastCorrection(), "no Space: undo works as before")

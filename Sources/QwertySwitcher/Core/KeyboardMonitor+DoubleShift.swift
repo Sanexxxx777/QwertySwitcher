@@ -244,8 +244,7 @@ extension KeyboardMonitor {
             return false
         }
         let targetLayout = swap.layout
-        // Late Shift, same as the automatic paths: "XNj" converts to «Что», not «ЧТо».
-        let correctedWord = SmartCaseNormalizer.lateShiftNormalized(swap.word) ?? swap.word
+        let correctedWord = swap.word
 
         // Same layout-dependent trigger re-render as the boundary path
         // (`processCurrentWord`): the trailing symbol pulled from history was

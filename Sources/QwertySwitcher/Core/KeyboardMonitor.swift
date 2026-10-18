@@ -594,13 +594,6 @@ final class KeyboardMonitor {
         // Both layouts must render every key, and the text must actually differ.
         guard onScreen.count == keystrokes.count, retyped.count == keystrokes.count,
               onScreen != retyped else { return false }
-        // Telegram restores the chat's LAST layout, which is not always the one being typed
-        // (field 19.10: «я» on RU, then a flip to EN). A burst that is already a word where it was
-        // typed («я», «и», "a") may be finished: leave it rather than flicker «я» → "z" → «я».
-        guard !LanguageDetector.isReservedForDisambiguation(onScreen, language: typedLayout.languageCode) else {
-            DebugLog.shared.log("KM", "first-burst retype: skipped (a word as typed)", level: .verbose)
-            return false
-        }
 
         // Ownership: the retype erases `count` characters in whatever field is focused NOW. Within
         // the window the app can have moved focus to another populated field (no click, key or
@@ -736,9 +729,14 @@ final class KeyboardMonitor {
         let leadHasDigit = pendingLeadHasDigit
         let capitalizeSentenceStart = captured.isEmpty
             ? false : sentenceStartTracker.consumeForWord(leadHasDigit: leadHasDigit)
-        // An empty boundary ends the undo transaction, except the one plain Space right after
-        // the corrected word («correction, Space, Double Shift», `extendAcrossSpace`).
-        if captured.isEmpty, !(trailing == " " && switchUndoManager.extendAcrossSpace()) {
+        // Enter/Tab/Esc (no trailing) end the undo transaction outright: the record never learns
+        // that gap, and in a chat Enter already sent the message (review 19.10: instant fired on
+        // the last letter, Enter, Double Shift → undo erased the newline and «ривет»).
+        // An empty boundary ends it too, except the one plain Space right after the corrected
+        // word («correction, Space, Double Shift», `extendAcrossSpace`).
+        if trailing == nil {
+            switchUndoManager.invalidate()
+        } else if captured.isEmpty, !(trailing == " " && switchUndoManager.extendAcrossSpace()) {
             switchUndoManager.invalidate()
         }
         let retyped = languageDetector.lastConvertedWord(keystrokes: captured) ?? ""
@@ -1047,8 +1045,9 @@ final class KeyboardMonitor {
         if prefsService.isYoficatorEnabled && result.layout.isRussian {
             if let yo = yoficatorService.yoficate(correctedWord) { correctedWord = yo }
         }
-        // Late Shift, same as the boundary path: "GHjd" lands as «Пров», not «ПРов».
-        if let fixed = SmartCaseNormalizer.lateShiftNormalized(correctedWord) { correctedWord = fixed }
+        // Late Shift, same as the boundary path: "GHjd" lands as «Пров», not «ПРов» (SmartCase on).
+        if prefsService.isSmartCaseEnabled,
+           let fixed = SmartCaseNormalizer.lateShiftNormalized(correctedWord) { correctedWord = fixed }
 
         guard canFireAutoCorrection(branch: "instant correction") else { return }
 
@@ -1630,6 +1629,10 @@ final class KeyboardMonitor {
             if let instantLanded {
                 languageDetector.recordLandedWord(lang: instantLanded, corrected: true, replacingLast: false)
             }
+            // Instant fired on the word's last letter (any later letter ended the undo
+            // transaction): the trigger now sits after the corrected word, so the undo erase
+            // must cover it (review 19.10: «мvtyz» after correction, Space, undo).
+            if let trigger { switchUndoManager.appendTrailing(trigger) }
             DebugLog.shared.log("KM", "skip boundary correction: already instant-corrected")
             return false
         }
@@ -1735,8 +1738,10 @@ final class KeyboardMonitor {
                 if let yo = yoficatorService.yoficate(correctedWord) { correctedWord = yo }
             }
             // "XNj" → «Что», not «ЧТо»: SmartCase never sees a corrected word (post-replacement
-            // cooldown), so the late-Shift case is fixed in the replacement itself.
-            if let fixed = SmartCaseNormalizer.lateShiftNormalized(correctedWord) { correctedWord = fixed }
+            // cooldown), so its late-Shift rule is applied to the replacement itself — only when
+            // the owner turned SmartCase on (off, typed tokens like "OAuth" keep their case).
+            if prefsService.isSmartCaseEnabled,
+               let fixed = SmartCaseNormalizer.lateShiftNormalized(correctedWord) { correctedWord = fixed }
 
             guard let sourceLayout = languageDetector.inputSourceManager.currentLayout else {
                 recordVetoed()
@@ -1998,6 +2003,10 @@ final class KeyboardMonitor {
                     )
                     DebugLog.shared.log("KM", "revert → exception (wasLearned=\(wasLearned), via=undo)")
                 }
+                // The trigger back on screen is the one AS TYPED («,» where the correction showed
+                // "?"): re-judge the sentence end from it, or SmartCase capitalises the next word.
+                let restoredTrigger = (correction.originalTrailing ?? "").trimmingCharacters(in: .whitespaces)
+                if !restoredTrigger.isEmpty { self.sentenceStartTracker.reobserveTrailing(restoredTrigger) }
                 SoundService.shared.playSwitch(targetLanguageCode: originalLayout.languageCode, prefsService: self.prefsService)
                 DebugLog.shared.log("KM", "undo applied with trailing preserved")
             case .layoutSwitchFailed:
