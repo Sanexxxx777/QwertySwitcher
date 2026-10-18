@@ -90,6 +90,7 @@ enum TestRunner {
         ReplayBurstAndFailureTests.run()
         ChordCommaRepairTests.run()
         FirstBurstRetypeTests.run()
+        FieldLog1019Tests.run()
         AvalancheGuardWiringTests.run()
         HotPathStructuralGuardTests.run()
         ReplacementAtomicityGuardTests.run()

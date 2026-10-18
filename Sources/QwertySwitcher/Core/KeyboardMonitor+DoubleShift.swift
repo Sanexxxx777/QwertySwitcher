@@ -244,12 +244,14 @@ extension KeyboardMonitor {
             return false
         }
         let targetLayout = swap.layout
-        let correctedWord = swap.word
+        // Late Shift, same as the automatic paths: "XNj" converts to «Что», not «ЧТо».
+        let correctedWord = SmartCaseNormalizer.lateShiftNormalized(swap.word) ?? swap.word
 
         // Same layout-dependent trigger re-render as the boundary path
         // (`processCurrentWord`): the trailing symbol pulled from history was
         // rendered on the layout it was TYPED on, not the one Double Shift is
         // about to switch INTO.
+        let typedTrailing = trailing // what undo puts back (`SwitchUndoManager.originalTrailing`)
         if let trailingKeystroke {
             trailing = languageDetector.inputSourceManager.characterForKeycode(
                 trailingKeystroke.keycode, layout: targetLayout, flags: trailingKeystroke.flags
@@ -315,6 +317,7 @@ extension KeyboardMonitor {
                     originalWord: originalWord,
                     correctedWord: runReplacement,
                     trailing: trailing,
+                    originalTrailing: typedTrailing,
                     originalLayoutID: currentLayout.id,
                     targetLayoutID: targetLayout.id
                 )

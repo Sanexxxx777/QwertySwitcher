@@ -15,7 +15,17 @@ enum SmartCaseNormalizer {
             if replacement != word { return replacement }
         }
 
+        return lateShiftNormalized(word)
+    }
+
+    /// "ЧТо" → "Что": Shift released one key late capitalises the first TWO letters. Letters
+    /// only, ≥3 of them, the rest lowercase (two capitals alone are an acronym). Also applied to
+    /// a correction's own replacement (`KeyboardMonitor`): the post-replacement cooldown keeps
+    /// the boundary SmartCase pass from ever seeing a corrected word.
+    static func lateShiftNormalized(_ word: String) -> String? {
+        let characters = Array(word)
         guard characters.count >= 3,
+              word.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) }),
               String(characters[0]) == String(characters[0]).uppercased(),
               String(characters[1]) == String(characters[1]).uppercased(),
               characters.dropFirst(2).allSatisfy({ String($0) == String($0).lowercased() }) else {

@@ -727,7 +727,11 @@ final class KeyboardMonitor {
         let leadHasDigit = pendingLeadHasDigit
         let capitalizeSentenceStart = captured.isEmpty
             ? false : sentenceStartTracker.consumeForWord(leadHasDigit: leadHasDigit)
-        if captured.isEmpty { switchUndoManager.invalidate() }
+        // An empty boundary ends the undo transaction, except the one plain Space right after
+        // the corrected word («correction, Space, Double Shift», `extendAcrossSpace`).
+        if captured.isEmpty, !(trailing == " " && switchUndoManager.extendAcrossSpace()) {
+            switchUndoManager.invalidate()
+        }
         let retyped = languageDetector.lastConvertedWord(keystrokes: captured) ?? ""
         let awaitingRetypeMatch = autoLearnTracker.isRetypePrefix(retyped)
         let learned = autoLearnTracker.confirmRetype(word: retyped, trailing: trailing)
@@ -1034,6 +1038,8 @@ final class KeyboardMonitor {
         if prefsService.isYoficatorEnabled && result.layout.isRussian {
             if let yo = yoficatorService.yoficate(correctedWord) { correctedWord = yo }
         }
+        // Late Shift, same as the boundary path: "GHjd" lands as «Пров», not «ПРов».
+        if let fixed = SmartCaseNormalizer.lateShiftNormalized(correctedWord) { correctedWord = fixed }
 
         guard canFireAutoCorrection(branch: "instant correction") else { return }
 
@@ -1719,6 +1725,9 @@ final class KeyboardMonitor {
             if prefsService.isYoficatorEnabled && layout.isRussian {
                 if let yo = yoficatorService.yoficate(correctedWord) { correctedWord = yo }
             }
+            // "XNj" → «Что», not «ЧТо»: SmartCase never sees a corrected word (post-replacement
+            // cooldown), so the late-Shift case is fixed in the replacement itself.
+            if let fixed = SmartCaseNormalizer.lateShiftNormalized(correctedWord) { correctedWord = fixed }
 
             guard let sourceLayout = languageDetector.inputSourceManager.currentLayout else {
                 recordVetoed()
@@ -1786,6 +1795,7 @@ final class KeyboardMonitor {
                         originalWord: leadingOriginalText + original,
                         correctedWord: runReplacement,
                         trailing: retypedTrigger,
+                        originalTrailing: trigger,
                         originalLayoutID: sourceLayout.id,
                         targetLayoutID: layout.id
                     )
@@ -1934,11 +1944,14 @@ final class KeyboardMonitor {
         resetTypingContext(.undo)
 
         isPaused = true
+        // Erase what is on screen (corrected word + its trailing), type the original back with
+        // the trailing AS TYPED: «ру,» corrected to "he?" undoes to «ру,», not «ру?».
+        let onScreenTrailing = correction.trailing ?? ""
         textReplacer.replaceCurrentWord(
-            length: correction.correctedWord.count,
-            replacement: correction.originalWord,
+            length: correction.correctedWord.count + onScreenTrailing.count,
+            replacement: correction.originalWord + (correction.originalTrailing ?? onScreenTrailing),
             targetLayout: originalLayout,
-            trailing: correction.trailing,
+            trailing: nil,
             trailingAlreadyOnScreen: true
         ) { [weak self] result in
             guard let self else { return }
@@ -1979,14 +1992,7 @@ final class KeyboardMonitor {
                 SoundService.shared.playSwitch(targetLanguageCode: originalLayout.languageCode, prefsService: self.prefsService)
                 DebugLog.shared.log("KM", "undo applied with trailing preserved")
             case .layoutSwitchFailed:
-                self.switchUndoManager.record(
-                    originalKeycodes: correction.originalKeycodes,
-                    originalWord: correction.originalWord,
-                    correctedWord: correction.correctedWord,
-                    trailing: correction.trailing,
-                    originalLayoutID: correction.originalLayoutID,
-                    targetLayoutID: correction.targetLayoutID
-                )
+                self.switchUndoManager.restore(correction)
                 DebugLog.shared.log("KM", "undo aborted: layout switch verification failed")
             case .cancelled:
                 DebugLog.shared.log("KM", "undo cancelled: editing context changed")

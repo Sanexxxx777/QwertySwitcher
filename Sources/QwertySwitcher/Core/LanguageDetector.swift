@@ -672,8 +672,11 @@ final class LanguageDetector {
         // "ща" ↔ "of" (same physical keys o+f) — added 16.08.2026 alongside
         // `conflictPairs` below, same mechanism as "мы"/"ли"/"во" ↔ "vs"/
         // "kb"/"dj".
+        // «ру» (профи ру, .ру) — added 19.10.2026: unlisted, it lost to "he" even inside Russian
+        // text («профи ру,» became «профи he?»). Deliberately NOT a conflict pair: the pairs'
+        // capital-letter fallback would turn a sentence-opening English "He" into «Ру».
         "ru": ["на", "не", "но", "он", "мы", "за", "по", "от", "до", "из", "их", "им", "ей", "ты", "вы",
-               "да", "же", "ли", "бы", "то", "ни", "ну", "со", "во", "ко", "об", "ой", "ах", "ох", "эй", "ща"],
+               "да", "же", "ли", "бы", "то", "ни", "ну", "со", "во", "ко", "об", "ой", "ах", "ох", "эй", "ща", "ру"],
         "en": ["am", "an", "as", "at", "be", "by", "do", "go", "he", "hi", "id", "if", "in", "is", "it",
                "me", "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us", "we", "ex", "re"]
     ]
@@ -854,8 +857,14 @@ final class LanguageDetector {
         return TerminalApps.bundleIDs.contains(bundleID)
     }
 
+    /// Shift released one key late: "XNj" is «Что», not an identifier. The camelCase pattern
+    /// above matched it, so a late-Shift word typed on EN was never corrected (field 19.10).
+    /// Real camelCase/PascalCase has a lowercase letter before its inner capital.
+    private static let lateShiftPattern = try? NSRegularExpression(pattern: #"^[A-Z]{2}[a-z]+$"#)
+
     static func shouldSkip(_ text: String) -> Bool {
         let range = NSRange(text.startIndex..., in: text)
+        if lateShiftPattern?.firstMatch(in: text, range: range) != nil { return false }
         for p in skipPatterns {
             if p.firstMatch(in: text, range: range) != nil { return true }
         }

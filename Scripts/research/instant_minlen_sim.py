@@ -135,7 +135,12 @@ SKIP_PATTERNS = [
 ]
 
 
+LATE_SHIFT = re.compile(r"^[A-Z]{2}[a-z]+$")  # "XNj" = «Что», a typo, not camelCase (19.10.2026)
+
+
 def should_skip(text):
+    if LATE_SHIFT.search(text):
+        return False
     return any(p.search(text) for p in SKIP_PATTERNS)
 
 
