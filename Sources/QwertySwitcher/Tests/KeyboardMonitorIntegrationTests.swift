@@ -2286,10 +2286,12 @@ enum FirstBurstRetypeTests {
             TestRunner.assertEqual(h.screen, "ghbdtn", "6: erase count covers the whole word as today")
         }
 
-        // 11. Activation gate (a): the letter comes 6 s after the app activation → wiped as today.
+        // 11. Activation gate (a): the letter comes after the activation window → wiped as today.
+        //     The window is shortened for this case only (production: 30 s, field 19.10).
         do {
             let h = harness()
-            Thread.sleep(forTimeInterval: 5.2)
+            h.monitor.firstBurstActivationWindow = 1.0
+            Thread.sleep(forTimeInterval: 1.2)
             h.press(privet[0])
             h.externalLayoutChange(to: ruLayout)
             TestRunner.assertEqual(h.invocationCount, 0, "11a: a letter long after the activation is not retyped")

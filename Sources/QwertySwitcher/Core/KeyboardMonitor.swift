@@ -206,7 +206,9 @@ final class KeyboardMonitor {
     /// only keyDowns since the last activation, and the activation at most this old. A focus jump
     /// in the middle of typing is out of scope by design — the text check alone cannot tell the
     /// field it was typed into from another field that happens to end with the same letter.
-    private let firstBurstActivationWindow: CFAbsoluteTime = 5.0
+    /// 30 s, not 5 (field 19.10): Telegram flips the layout on the first keystroke however long
+    /// after the activation it comes — «nы» for «ты» came 6.6 s after it. Internal for tests.
+    var firstBurstActivationWindow: CFAbsoluteTime = 30.0
     private var lastActivationAt: CFAbsoluteTime = 0
     var keyDownsSinceActivation = 0
 
@@ -592,6 +594,13 @@ final class KeyboardMonitor {
         // Both layouts must render every key, and the text must actually differ.
         guard onScreen.count == keystrokes.count, retyped.count == keystrokes.count,
               onScreen != retyped else { return false }
+        // Telegram restores the chat's LAST layout, which is not always the one being typed
+        // (field 19.10: «я» on RU, then a flip to EN). A burst that is already a word where it was
+        // typed («я», «и», "a") may be finished: leave it rather than flicker «я» → "z" → «я».
+        guard !LanguageDetector.isReservedForDisambiguation(onScreen, language: typedLayout.languageCode) else {
+            DebugLog.shared.log("KM", "first-burst retype: skipped (a word as typed)", level: .verbose)
+            return false
+        }
 
         // Ownership: the retype erases `count` characters in whatever field is focused NOW. Within
         // the window the app can have moved focus to another populated field (no click, key or

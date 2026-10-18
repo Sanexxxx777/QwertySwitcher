@@ -92,6 +92,30 @@ enum FieldLog1019Tests {
             TestRunner.assertEqual(h.screen, "hello he ", "English \"he\" on the EN layout is left alone")
         }
 
+        // --- 4: Telegram first letter («nы» for «ты», 21:11) ---------------------
+        // The flip came 6.6 s after the activation, past the old 5 s window.
+        do {
+            let h = harness(on: enLayout, instant: false)
+            TestRunner.assertTrue(h.monitor.firstBurstActivationWindow >= 25, "the activation window covers a slow first key (6.6 s in the field)")
+            h.monitor.focusedTextProvider = { [unowned h] in (h.screen, h.screen.utf16.count) }
+            h.activateApp()
+            guard type(h, "n") else { return TestRunner.assertTrue(false, "fixture types 'n'") }
+            h.externalLayoutChange(to: ruLayout)
+            guard type(h, "s") else { return TestRunner.assertTrue(false, "fixture types 's'") }
+            TestRunner.assertEqual(h.screen, "ты", "the first letter follows the flip: «ты», not «nы»")
+        }
+        // The flip goes the other way (05:33: «я» typed on RU, Telegram restored EN): a burst that
+        // is already a word where it was typed is left alone.
+        do {
+            let h = harness(on: ruLayout, instant: false)
+            h.monitor.focusedTextProvider = { [unowned h] in (h.screen, h.screen.utf16.count) }
+            h.activateApp()
+            guard type(h, "z") else { return TestRunner.assertTrue(false, "fixture types «я»") }
+            h.externalLayoutChange(to: enLayout)
+            TestRunner.assertEqual(h.invocationCount, 0, "«я» is a word as typed — no retype")
+            TestRunner.assertEqual(h.screen, "я", "screen untouched")
+        }
+
         // --- 3: «correction, Space, Double Shift» undoes the correction -----------
         // The field shape (18:31:27): Russian context, an English reading wins at a Shift+comma
         // boundary, the island flips the layout straight back, the owner types Space, then
