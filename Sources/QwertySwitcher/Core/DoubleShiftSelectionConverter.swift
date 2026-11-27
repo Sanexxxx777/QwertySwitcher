@@ -203,11 +203,33 @@ enum AXTextSelectionService {
         return text
     }
 
+    /// Bundle id of the process that owns `element` — the app the keys land in,
+    /// also when it is an overlay that is not frontmost.
+    static func bundleIdentifier(of element: AXUIElement) -> String? {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success else { return nil }
+        return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+    }
+
+    /// Outcome of an AX text write. A failure names the step and carries the
+    /// raw `AXError`, so the field log can tell "the app refused the range"
+    /// from "the app refused the text" (never the text itself).
+    enum WriteResult: Equatable {
+        case success
+        case failed(step: WriteStep, error: AXError)
+    }
+
+    enum WriteStep: String {
+        case rangeSet = "range set"
+        case textSet = "text set"
+    }
+
     @discardableResult
-    static func replaceSelectedText(_ text: String, in element: AXUIElement) -> Bool {
-        AXUIElementSetAttributeValue(
+    static func replaceSelectedText(_ text: String, in element: AXUIElement) -> WriteResult {
+        let error = AXUIElementSetAttributeValue(
             element, kAXSelectedTextAttribute as CFString, text as CFTypeRef
-        ) == .success
+        )
+        return error == .success ? .success : .failed(step: .textSet, error: error)
     }
 
     /// Field LENGTH + caret position, without copying the field's text across
@@ -276,14 +298,17 @@ enum AXTextSelectionService {
     }
 
     @discardableResult
-    static func replaceRange(_ range: NSRange, with text: String, in element: AXUIElement) -> Bool {
+    static func replaceRange(_ range: NSRange, with text: String, in element: AXUIElement) -> WriteResult {
         var cfRange = CFRange(location: range.location, length: range.length)
-        guard let axRange = AXValueCreate(.cfRange, &cfRange) else { return false }
-        guard AXUIElementSetAttributeValue(
+        // AXValueCreate has no AXError of its own; it fails only on a bad
+        // type, which `.cfRange` is not — `.failure` marks it in the log.
+        guard let axRange = AXValueCreate(.cfRange, &cfRange) else {
+            return .failed(step: .rangeSet, error: .failure)
+        }
+        let rangeError = AXUIElementSetAttributeValue(
             element, kAXSelectedTextRangeAttribute as CFString, axRange
-        ) == .success else { return false }
-        return AXUIElementSetAttributeValue(
-            element, kAXSelectedTextAttribute as CFString, text as CFTypeRef
-        ) == .success
+        )
+        guard rangeError == .success else { return .failed(step: .rangeSet, error: rangeError) }
+        return replaceSelectedText(text, in: element)
     }
 }

@@ -60,6 +60,13 @@ final class HotkeyManager {
     private let maxShiftHoldForTap: CFAbsoluteTime = 0.4 // 400ms — users often hold slightly longer
 
     private var lastCapsLockEventTime: CFAbsoluteTime = 0
+    /// The 0.4 s clipboard restore of the last Double Shift paste, while it is
+    /// still due. A new Double Shift waits for it (`doubleShiftAfterRestore`),
+    /// paste-no-format runs it first — so neither snapshots our temporary
+    /// text as "the user's clipboard".
+    private var pendingPasteRestore: (() -> Void)?
+    private var pasteRestoreGeneration = 0
+    private var doubleShiftAfterRestore = false
     private let actionWarnThreshold: CFAbsoluteTime = 0.05 // 50ms
 
     init(inputSourceManager: InputSourceManager, languageDetector: LanguageDetector,
@@ -382,7 +389,9 @@ final class HotkeyManager {
     // MARK: - Double Shift: convert selection / last word / word before caret
 
     /// Priority chain:
-    ///  1. Selected text via the Accessibility API (no side effect).
+    ///  1. Selected text via the Accessibility API (no side effect). In
+    ///     `SelectionPasteApps` (Telegram) it is pasted over with Cmd+V
+    ///     instead of written through AX — see `pasteOverAXSelection`.
     ///  2. Internal buffer + last-word history — BEFORE the clipboard probe:
     ///     the probe's synthetic Cmd+C reaches kitty-protocol terminals as a
     ///     CSI sequence in the input stream (see handleDoubleShift).
@@ -394,6 +403,16 @@ final class HotkeyManager {
     ///  5. Undo the last correction (existing fallback, ungated).
     private func handleDoubleShift() {
         DebugLog.shared.log("HK", "doubleShift triggered")
+        // The previous paste's restore is still due (≤0.4 s): running now would
+        // snapshot our temporary text, and restoring early could pull the
+        // clipboard from under an app that has not read the paste yet. Re-run
+        // right after the restore — before any guard, so game mode notes the
+        // press once.
+        if pendingPasteRestore != nil {
+            doubleShiftAfterRestore = true
+            DebugLog.shared.log("HK", "doubleShift deferred until the previous paste's clipboard restore")
+            return
+        }
         guard keyboardMonitor?.isPaused != true else { return }
         guard !profileBlocksHotkeys() else { return }          // per-app profile: silent, user configured it
         if gameMode.isActiveForFrontmost() {
@@ -405,7 +424,7 @@ final class HotkeyManager {
         }
 
         switch convertAXSelection() {
-        case .converted:
+        case .converted, .ended:
             return
         case .selectionUnwritable:
             // A selection EXISTS, we just can't write it through AX. The
@@ -440,20 +459,42 @@ final class HotkeyManager {
     /// the caller from handing a live selection to the buffer/history path.
     enum AXSelectionOutcome {
         case converted
+        /// A selection existed and the gesture stops here unconverted: every
+        /// later path (buffer/history, clipboard, caret word, undo) would hit
+        /// something other than what the user selected.
+        case ended
         case selectionUnwritable
         case noSelection
     }
 
     private func convertAXSelection() -> AXSelectionOutcome {
-        guard let element = AXTextSelectionService.focusedElement(),
-              let selected = AXTextSelectionService.selectedText(element) else { return .noSelection }
+        guard let element = AXTextSelectionService.focusedElement() else { return .noSelection }
+        // Telegram-class apps: the AX write itself destroys the selection (see
+        // `SelectionPasteApps`), so it is never attempted there, and their
+        // gesture never leaves the selection step while a selection exists.
+        let owner = AXTextSelectionService.bundleIdentifier(of: element)
+        let pasteRoute = SelectionPasteApps.usesPasteRoute(bundleID: owner)
+        guard let selected = AXTextSelectionService.selectedText(element) else {
+            // A positive range whose text can't be read is still a live
+            // selection: buffer/history would convert an unrelated word.
+            if pasteRoute, let range = AXTextSelectionService.selectionRange(element), range.length > 0 {
+                DebugLog.shared.log("HK", "doubleShift: selection text unreadable — gesture ended app=\(owner ?? "?")")
+                return .ended
+            }
+            return .noSelection
+        }
+        if pasteRoute {
+            return pasteOverAXSelection(selected, in: element, app: owner ?? "?")
+        }
         // From here on a selection demonstrably exists, so every failure below
         // is `selectionUnwritable`, never `noSelection`.
         guard let target = convertedReplacement(for: selected), target.text != selected else {
             return .selectionUnwritable
         }
-        guard AXTextSelectionService.replaceSelectedText(target.text, in: element) else {
-            DebugLog.shared.log("HK", "doubleShift: AX selection write failed")
+        if case .failed(let step, let error) = AXTextSelectionService.replaceSelectedText(target.text, in: element) {
+            DebugLog.shared.log(
+                "HK", "doubleShift: AX selection write failed: \(step.rawValue) err=\(error.rawValue) app=\(owner ?? "?")"
+            )
             return .selectionUnwritable
         }
         // `.success` from AXUIElementSetAttributeValue means "the app accepted
@@ -488,6 +529,66 @@ final class HotkeyManager {
         return .converted
     }
 
+    /// `SelectionPasteApps` route: the selection's text is already known from
+    /// AX, so no Cmd+C is needed — the converted text is pasted over the live
+    /// selection with Cmd+V, which goes through the app's own input model.
+    /// The selection (range + text) is captured BEFORE any work and re-checked
+    /// after the pasteboard is staged, right before Cmd+V; any mismatch, and an
+    /// unconvertible selection, ENDS the gesture: the buffer/history, clipboard,
+    /// caret-word and undo paths would all hit a different word. No re-read
+    /// after the paste counts as proof — the app applies it asynchronously.
+    private func pasteOverAXSelection(_ selected: String, in element: AXUIElement, app: String) -> AXSelectionOutcome {
+        guard let range = AXTextSelectionService.selectionRange(element), range.length > 0 else {
+            DebugLog.shared.log("HK", "doubleShift: selection range unreadable — gesture ended app=\(app)")
+            return .ended
+        }
+        let captured = AXSelectionCapture(location: range.location, length: range.length, text: selected)
+        guard let target = convertedReplacement(for: selected), target.text != selected else {
+            DebugLog.shared.log("HK", "doubleShift: selection not convertible — gesture ended app=\(app)")
+            return .ended
+        }
+
+        // The generation read BEFORE the snapshot: a copy landing while it is
+        // taken makes pasteConverted skip instead of clobbering that copy.
+        let baseline = NSPasteboard.general.changeCount
+        guard let snapshot = PasteboardSnapshot.capture(NSPasteboard.general) else {
+            DebugLog.shared.log("HK", "doubleShift: clipboard unreadable — gesture ended app=\(app)")
+            return .ended
+        }
+        let pasted = pasteConverted(
+            target.text, restoring: snapshot,
+            toPid: AXTextSelectionService.overlayTargetPid(element), expectingChangeCount: baseline,
+            verifyBeforePosting: {
+                let current = AXTextSelectionService.focusedElement()
+                let currentCapture = current.flatMap { focused -> AXSelectionCapture? in
+                    guard let range = AXTextSelectionService.selectionRange(focused),
+                          let text = AXTextSelectionService.selectedText(focused) else { return nil }
+                    return AXSelectionCapture(location: range.location, length: range.length, text: text)
+                }
+                let sameElement = current.map { CFEqual($0, element) } ?? false
+                guard SelectionPasteVerification.stillValid(
+                    captured: captured, sameElement: sameElement, current: currentCapture
+                ) else {
+                    DebugLog.shared.log("HK", "doubleShift: selection changed before paste (sameElement=\(sameElement))")
+                    return false
+                }
+                return true
+            }
+        )
+        guard pasted else {
+            DebugLog.shared.log("HK", "doubleShift: paste route — gesture ended app=\(app)")
+            return .ended
+        }
+        recordDoubleShiftSuccess(via: "AX selection+paste", length: selected.count, targetLayout: target.layout)
+        // Mechanism B classify-hook — see `convertAXSelection`'s.
+        if let sourceLang = LanguageDetector.dominantScriptLanguageCode(selected) {
+            keyboardMonitor?.classifyDoubleShiftGesture(
+                word: selected, sourceLang: sourceLang, targetLang: target.layout.languageCode, via: "selection"
+            )
+        }
+        return .converted
+    }
+
     private func probeClipboardSelection() {
         // Overlay panels (Spotlight): the probe's Cmd+C posted to the session
         // tap lands in the frontmost app behind the panel — with a Cyrillic
@@ -499,27 +600,49 @@ final class HotkeyManager {
         if let overlayPid {
             DebugLog.shared.log("HK", "clipboard probe: overlay delivery to pid=\(overlayPid)")
         }
-        ClipboardSelectionProbe.probe(toPid: overlayPid) { [weak self] copied, snapshot in
+        let sent = ClipboardSelectionProbe.probe(toPid: overlayPid) { [weak self] result, snapshot in
             guard let self else { return }
-            if let copied, !copied.isEmpty,
-               let target = self.convertedReplacement(for: copied) {
-                self.pasteConverted(target.text, restoring: snapshot, toPid: overlayPid)
-                self.recordDoubleShiftSuccess(via: "clipboard selection", length: copied.count, targetLayout: target.layout)
-                // Mechanism B classify-hook — see `convertAXSelection`'s.
-                if let sourceLang = LanguageDetector.dominantScriptLanguageCode(copied) {
-                    self.keyboardMonitor?.classifyDoubleShiftGesture(
-                        word: copied, sourceLang: sourceLang, targetLang: target.layout.languageCode, via: "clipboard"
-                    )
+            var restoreChangeCount: Int?
+            switch ClipboardProbePolicy.followUp(for: result) {
+            case .convert(let copied, let changeCount):
+                if let target = self.convertedReplacement(for: copied) {
+                    // false = a newer copy landed, or the pasteboard write
+                    // failed; pasteConverted already left the clipboard right.
+                    guard self.pasteConverted(
+                        target.text, restoring: snapshot, toPid: overlayPid, expectingChangeCount: changeCount,
+                        verifyBeforePosting: { true }
+                    ) else { return }
+                    self.recordDoubleShiftSuccess(via: "clipboard selection", length: copied.count, targetLayout: target.layout)
+                    // Mechanism B classify-hook — see `convertAXSelection`'s.
+                    if let sourceLang = LanguageDetector.dominantScriptLanguageCode(copied) {
+                        self.keyboardMonitor?.classifyDoubleShiftGesture(
+                            word: copied, sourceLang: sourceLang, targetLang: target.layout.languageCode, via: "clipboard"
+                        )
+                    }
+                    return
                 }
-                return
+                // A real selection we can't/shouldn't convert (URL-like text,
+                // already correct): restore what our Cmd+C clobbered.
+                restoreChangeCount = changeCount
+            case .restoreThenContinue(let changeCount):
+                // The app wrote the pasteboard without usable text — Telegram
+                // clears it on Cmd+C over an empty selection. Not restoring
+                // here is what left the user's clipboard empty (27.11.2026).
+                restoreChangeCount = changeCount
+            case .continueUntouched:
+                break
             }
-            if copied != nil {
-                // We copied a real selection but couldn't/shouldn't convert it
-                // (URL-like text, already correct) — restore what we
-                // clobbered before falling through to the next path.
-                snapshot.restore(to: NSPasteboard.general)
+            if let restoreChangeCount {
+                let restored = snapshot.restoreIfUnchanged(since: restoreChangeCount, on: NSPasteboard.general)
+                DebugLog.shared.log("HK", "clipboard probe: nothing to convert, restore=\(restored ? "done" : "skipped")")
             }
             self.continueAfterSelectionPaths()
+        }
+        if !sent {
+            // Clipboard unreadable or changing under us: no Cmd+C, and the
+            // gesture ends — caret word / undo could hit something other than
+            // a selection the probe never got to see.
+            DebugLog.shared.log("HK", "clipboard probe: clipboard unreadable — not sent, gesture ended")
         }
     }
 
@@ -540,8 +663,13 @@ final class HotkeyManager {
               let (text, caret) = AXTextSelectionService.valueAndCaret(element),
               let extracted = CaretWordExtractor.wordBeforeCaret(text: text, caretUTF16Offset: caret) else { return false }
         guard let target = convertedReplacement(for: extracted.word) else { return false }
-        guard AXTextSelectionService.replaceRange(extracted.utf16Range, with: target.text, in: element) else {
-            DebugLog.shared.log("HK", "doubleShift: AX caret-word write failed")
+        if case .failed(let step, let error) = AXTextSelectionService.replaceRange(
+            extracted.utf16Range, with: target.text, in: element
+        ) {
+            let app = AXTextSelectionService.bundleIdentifier(of: element) ?? "?"
+            DebugLog.shared.log(
+                "HK", "doubleShift: AX caret-word write failed: \(step.rawValue) err=\(error.rawValue) app=\(app)"
+            )
             return false
         }
         recordDoubleShiftSuccess(via: "AX caret word", length: extracted.word.count, targetLayout: target.layout)
@@ -601,28 +729,82 @@ final class HotkeyManager {
         DebugLog.shared.log("HK", "doubleShift via \(source): len=\(length) target=\(targetLayout.languageCode)")
     }
 
+    /// Pastes `text` with Cmd+V and puts `snapshot` back 0.4 s later. Returns
+    /// false when nothing was posted:
+    /// - `expected` is no longer on the pasteboard — a newer copy landed
+    ///   meanwhile; it is left alone;
+    /// - the pasteboard write failed, or `verifyBeforePosting` said no — the
+    ///   user's clipboard goes back at once;
+    /// - the pasteboard changed after staging — someone else's copy, no paste.
+    /// `verifyBeforePosting` runs after staging so the check sits as close to
+    /// Cmd+V as possible (snapshot and staging are pasteboard IPC).
     private func pasteConverted(_ text: String, restoring snapshot: PasteboardSnapshot,
-                                toPid pid: pid_t? = nil) {
+                                toPid pid: pid_t? = nil, expectingChangeCount expected: Int? = nil,
+                                verifyBeforePosting: () -> Bool) -> Bool {
         let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-
         let src = CGEventSource(stateID: .hidSystemState)
-        if let kd = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: true) {
-            kd.flags = .maskCommand
-            SyntheticEventMarker.mark(kd)
-            if let pid { kd.postToPid(pid) } else { kd.post(tap: .cgAnnotatedSessionEventTap) }
+        guard let kd = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: true),
+              let ku = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false) else {
+            DebugLog.shared.log("HK", "doubleShift paste: Cmd+V events unavailable — skipped")
+            return false
         }
-        if let ku = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false) {
-            ku.flags = .maskCommand
-            SyntheticEventMarker.mark(ku)
-            if let pid { ku.postToPid(pid) } else { ku.post(tap: .cgAnnotatedSessionEventTap) }
+        for event in [kd, ku] {
+            event.flags = .maskCommand
+            SyntheticEventMarker.mark(event)
         }
-        // Same 0.15s "don't clobber a change made while the paste was in
-        // flight" delay as handlePasteNoFormat below.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            snapshot.restore(to: pasteboard)
+        if let expected, !ClipboardProbePolicy.isUnchanged(currentChangeCount: pasteboard.changeCount,
+                                                           since: expected) {
+            DebugLog.shared.log("HK", "doubleShift paste: pasteboard changed meanwhile — skipped")
+            return false
         }
+        // The count clearContents returns marks the generation as ours; a copy
+        // landing after it gets a new count (and makes setString fail).
+        let temporaryChangeCount = pasteboard.clearContents()
+        guard pasteboard.setString(text, forType: .string) else {
+            let restored = snapshot.restoreIfUnchanged(since: temporaryChangeCount, on: pasteboard)
+            DebugLog.shared.log("HK", "doubleShift paste: pasteboard write failed, restore=\(restored ? "done" : "skipped")")
+            return false
+        }
+        guard verifyBeforePosting() else {
+            let restored = snapshot.restoreIfUnchanged(since: temporaryChangeCount, on: pasteboard)
+            DebugLog.shared.log("HK", "doubleShift paste: not posted, restore=\(restored ? "done" : "skipped")")
+            return false
+        }
+        guard ClipboardProbePolicy.isUnchanged(currentChangeCount: pasteboard.changeCount, since: temporaryChangeCount) else {
+            DebugLog.shared.log("HK", "doubleShift paste: pasteboard changed before Cmd+V — not posted")
+            return false
+        }
+        for event in [kd, ku] {
+            if let pid { event.postToPid(pid) } else { event.post(tap: .cgAnnotatedSessionEventTap) }
+        }
+        // Same 0.4 s budget and changeCount guard as handlePasteNoFormat below:
+        // a slow app must read our text before it goes, and a copy the user
+        // makes meanwhile must survive (the old 0.15 s restore was unconditional).
+        // A new Double Shift inside the 0.4 s runs it early (`flushPendingPasteRestore`).
+        pasteRestoreGeneration += 1
+        let generation = pasteRestoreGeneration
+        pendingPasteRestore = {
+            let restored = snapshot.restoreIfUnchanged(since: temporaryChangeCount, on: pasteboard)
+            DebugLog.shared.log("HK", "doubleShift paste: restore=\(restored ? "done" : "skipped")")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.pasteRestoreGeneration == generation else { return }
+            self.flushPendingPasteRestore()
+            if self.doubleShiftAfterRestore {
+                self.doubleShiftAfterRestore = false
+                self.handleDoubleShift()
+            }
+        }
+        return true
+    }
+
+    /// Runs the still-due restore of the last Double Shift paste now — the
+    /// 0.4 s timer, and paste-no-format (a three-modifier chord: the app has
+    /// read the paste by then).
+    private func flushPendingPasteRestore() {
+        guard let restore = pendingPasteRestore else { return }
+        pendingPasteRestore = nil
+        restore()
     }
 
     // MARK: - Left+Right Shift: toggle auto-switch
@@ -648,6 +830,7 @@ final class HotkeyManager {
 
     @discardableResult
     func handlePasteNoFormat(completion: @escaping () -> Void) -> Bool {
+        flushPendingPasteRestore()
         let pasteboard = NSPasteboard.general
         guard let str = pasteboard.string(forType: .string) else { return false }
 
@@ -713,17 +896,19 @@ private enum ClipboardSelectionProbe {
     private static let pollInterval: TimeInterval = 0.02
     private static let timeout: TimeInterval = 0.12
 
-    /// `completion(nil, snapshot)` means nothing changed within the timeout
-    /// (no selection, or the app ignored Cmd+C) — the pasteboard was never
-    /// touched by us in that case, so there is nothing to restore. Otherwise
-    /// `completion(copiedText, snapshot)`; `snapshot` is the state captured
-    /// BEFORE sending Cmd+C, for the caller to restore after it's done using
-    /// the clipboard (e.g. pasting a converted replacement back).
+    /// `.unchanged` = nothing changed within the timeout (no selection, or the
+    /// app ignored Cmd+C): nothing to restore. `.changed` = the app wrote the
+    /// pasteboard, WITH OR WITHOUT a string — the caller must restore unless it
+    /// uses the copy. `snapshot` is the state captured BEFORE sending Cmd+C.
+    /// Returns false (nothing sent, completion never called) when the
+    /// clipboard can't be snapshotted or changes while it is being read.
     static func probe(toPid pid: pid_t? = nil,
-                      completion: @escaping (String?, PasteboardSnapshot) -> Void) {
+                      completion: @escaping (ClipboardProbeResult, PasteboardSnapshot) -> Void) -> Bool {
         let pasteboard = NSPasteboard.general
-        let snapshot = PasteboardSnapshot(pasteboard: pasteboard)
         let before = pasteboard.changeCount
+        guard let snapshot = PasteboardSnapshot.capture(pasteboard), pasteboard.changeCount == before else {
+            return false
+        }
 
         let src = CGEventSource(stateID: .hidSystemState)
         if let kd = CGEvent(keyboardEventSource: src, virtualKey: 8, keyDown: true) { // 'C'
@@ -738,25 +923,32 @@ private enum ClipboardSelectionProbe {
         }
 
         poll(
-            pasteboard: pasteboard, before: before, snapshot: snapshot,
+            pasteboard: pasteboard, before: before, settling: nil, snapshot: snapshot,
             deadline: Date().addingTimeInterval(timeout), completion: completion
         )
+        return true
     }
 
     private static func poll(
-        pasteboard: NSPasteboard, before: Int, snapshot: PasteboardSnapshot,
-        deadline: Date, completion: @escaping (String?, PasteboardSnapshot) -> Void
+        pasteboard: NSPasteboard, before: Int, settling: Int?, snapshot: PasteboardSnapshot,
+        deadline: Date, completion: @escaping (ClipboardProbeResult, PasteboardSnapshot) -> Void
     ) {
-        if pasteboard.changeCount != before {
-            completion(pasteboard.string(forType: .string), snapshot)
+        var settling = settling
+        switch ClipboardProbePolicy.poll(
+            before: before, current: pasteboard.changeCount, settling: settling, timedOut: Date() >= deadline,
+            readString: { pasteboard.string(forType: .string) }
+        ) {
+        case .finished(let result):
+            completion(result, snapshot)
             return
-        }
-        guard Date() < deadline else {
-            completion(nil, snapshot)
-            return
+        case .settle(let changeCount):
+            settling = changeCount
+        case .keepPolling:
+            break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) {
-            poll(pasteboard: pasteboard, before: before, snapshot: snapshot, deadline: deadline, completion: completion)
+            poll(pasteboard: pasteboard, before: before, settling: settling, snapshot: snapshot,
+                 deadline: deadline, completion: completion)
         }
     }
 }
@@ -765,21 +957,52 @@ private struct PasteboardSnapshot {
     private let items: [[NSPasteboard.PasteboardType: Data]]
 
     init(pasteboard: NSPasteboard) {
-        items = (pasteboard.pasteboardItems ?? []).map { item in
+        self.init(items: pasteboard.pasteboardItems ?? [])
+    }
+
+    private init(items pasteboardItems: [NSPasteboardItem]) {
+        items = pasteboardItems.map { item in
             Dictionary(uniqueKeysWithValues: item.types.compactMap { type in
                 item.data(forType: type).map { (type, $0) }
             })
         }
     }
 
-    func restore(to pasteboard: NSPasteboard) {
-        let restoredItems: [NSPasteboardItem] = items.map { fields in
+    /// nil when AppKit could not list the items (`pasteboardItems` == nil is
+    /// its error signal; an empty pasteboard gives []): restoring such a
+    /// snapshot would wipe the clipboard. Formats whose data can't be read are
+    /// still dropped, as before.
+    static func capture(_ pasteboard: NSPasteboard) -> PasteboardSnapshot? {
+        guard let pasteboardItems = pasteboard.pasteboardItems else { return nil }
+        return PasteboardSnapshot(items: pasteboardItems)
+    }
+
+    /// Restores only while the pasteboard still holds generation `changeCount`
+    /// (ours, or the app's answer to our Cmd+C). A newer copy is never clobbered.
+    /// Items are built BEFORE the check, so the check sits right before the
+    /// clear. Returns true only when the restore was written.
+    @discardableResult
+    func restoreIfUnchanged(since changeCount: Int, on pasteboard: NSPasteboard) -> Bool {
+        let restoredItems = makeItems()
+        guard ClipboardProbePolicy.isUnchanged(currentChangeCount: pasteboard.changeCount, since: changeCount) else {
+            return false
+        }
+        pasteboard.clearContents()
+        return restoredItems.isEmpty || pasteboard.writeObjects(restoredItems)
+    }
+
+    private func makeItems() -> [NSPasteboardItem] {
+        items.map { fields in
             let item = NSPasteboardItem()
             for (type, data) in fields {
                 item.setData(data, forType: type)
             }
             return item
         }
+    }
+
+    func restore(to pasteboard: NSPasteboard) {
+        let restoredItems = makeItems()
         pasteboard.clearContents()
         if !restoredItems.isEmpty {
             pasteboard.writeObjects(restoredItems)
