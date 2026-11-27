@@ -138,6 +138,236 @@ enum SelectionPasteRouteTests {
     }
 }
 
+/// Caret word in `SelectionPasteApps` (field 27.11.2026, Telegram on 0.11.10:
+/// `AX caret-word write failed: text set err=-25200` — range set accepted, text
+/// set refused). The word is erased with backspaces and retyped through the
+/// text replacer, only while the screen still shows it right before the caret.
+enum CaretWordRetypeTests {
+    static func run() {
+        TestRunner.section("Double Shift caret word in Telegram — backspace + retype, verified against the screen")
+
+        TestRunner.assertTrue(KeyboardMonitor.isSafeToEraseByBackspaces("ghbdtn"), "plain letters: one backspace each")
+        TestRunner.assertTrue(KeyboardMonitor.isSafeToEraseByBackspaces("ghbdtn?"), "letters + punctuation: one backspace each")
+        TestRunner.assertTrue(!KeyboardMonitor.isSafeToEraseByBackspaces(""), "nothing to erase")
+        TestRunner.assertTrue(!KeyboardMonitor.isSafeToEraseByBackspaces("ghb\u{1F600}"), "an emoji: backspace count is not the character count")
+        TestRunner.assertTrue(!KeyboardMonitor.isSafeToEraseByBackspaces("и\u{0306}"), "a combining mark: not one backspace per character")
+        TestRunner.assertTrue(!KeyboardMonitor.isSafeToEraseByBackspaces("ghb\u{FFFC}"), "an attachment (custom emoji) is never retyped as its placeholder")
+
+        let inputSources = InputSourceManager()
+        guard let enLayout = inputSources.supportedLayouts.first(where: { $0.isEnglish }),
+              let ruLayout = inputSources.supportedLayouts.first(where: { $0.isRussian }) else {
+            TestRunner.skip("EN + RU layouts are required for the caret-word retype fixtures")
+            return
+        }
+        let originalLayout = inputSources.currentLayout
+        defer { if let originalLayout { inputSources.switchTo(originalLayout) } }
+        let dictionary = WordDictionary()
+        dictionary.waitUntilPrefixIndexReady()
+
+        /// `caretAt` is a UTF-16 offset; the fake's caret is set to match it.
+        func harness(screen: String, caretAt caret: Int? = nil) -> KeyboardMonitorHarness {
+            inputSources.switchTo(enLayout)
+            let h = KeyboardMonitorHarness(dictionary: dictionary, inputSources: inputSources)
+            h.replacer.appendPhysicalChar(screen)
+            let length = (screen as NSString).length
+            let caretOffset = caret ?? length
+            h.replacer.caretFromEnd = (screen as NSString).substring(from: caretOffset).count
+            h.monitor.focusedTextProvider = { (screen, caretOffset) }
+            return h
+        }
+        func armUndo(_ h: KeyboardMonitorHarness) {
+            h.monitor.switchUndoManager.record(
+                originalKeycodes: [5], originalWord: "g", correctedWord: "п", trailing: nil,
+                originalLayoutID: enLayout.id, targetLayoutID: ruLayout.id
+            )
+        }
+
+        do {
+            let h = harness(screen: "ok ghbdtn")
+            armUndo(h)
+            var result: TextReplacer.Result?
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghbdtn", as: "привет", targetLayout: ruLayout, stillThere: { true }
+            ) { result = $0 }
+            TestRunner.assertTrue(started, "the word right before the caret is retyped")
+            TestRunner.assertEqual(h.screen, "ok привет", "exactly the word is erased and the target typed — the text before it survives")
+            TestRunner.assertEqual(result, .success, "completion reports the replacer's result")
+            TestRunner.assertTrue(!h.monitor.isPaused, "the replacement transaction is closed (finishReplacement ran)")
+            TestRunner.assertTrue(h.monitor.switchUndoManager.lastCorrection == nil,
+                                  "success drops the older undo record (its text may just have changed)")
+        }
+        do {
+            let h = harness(screen: "ok ghbdtn more", caretAt: 9)
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghbdtn", as: "привет", targetLayout: ruLayout, stillThere: { true }
+            ) { _ in }
+            TestRunner.assertTrue(started, "caret mid-field after a whole word: retyped")
+            TestRunner.assertEqual(h.screen, "ok привет more", "the text AFTER the caret survives too")
+        }
+        do {
+            let h = harness(screen: "ok ghbdtn")
+            armUndo(h)
+            var result: TextReplacer.Result?
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghbdtn", as: "привет", targetLayout: ruLayout, stillThere: { false }
+            ) { result = $0 }
+            TestRunner.assertTrue(started, "the first screen check passed, so the replacement was started")
+            TestRunner.assertEqual(h.screen, "ok ghbdtn", "the pre-erase re-check failed: nothing is erased")
+            TestRunner.assertEqual(result, .cancelled, "and the attempt reports cancelled")
+            TestRunner.assertTrue(!h.monitor.isPaused, "the transaction is closed after a refused erase too")
+            TestRunner.assertTrue(h.monitor.switchUndoManager.lastCorrection != nil, "a refused retype keeps the undo record")
+        }
+        do {
+            // The caret moves while the retype is in flight: the check at erase time sees it.
+            let h = harness(screen: "ok ghbdtn")
+            armUndo(h)
+            h.replacer.mode = .deferred
+            var caretMoved = false
+            var result: TextReplacer.Result?
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghbdtn", as: "привет", targetLayout: ruLayout, stillThere: { !caretMoved }
+            ) { result = $0 }
+            caretMoved = true
+            h.replacer.completePending(with: .success)
+            TestRunner.assertTrue(started, "deferred: the retype started while the caret was in place")
+            TestRunner.assertEqual(h.screen, "ok ghbdtn", "deferred: the caret moved before the erase — nothing is erased")
+            TestRunner.assertEqual(result, .cancelled, "deferred: the attempt reports cancelled")
+            TestRunner.assertTrue(h.monitor.switchUndoManager.lastCorrection != nil, "deferred: the undo record is kept")
+            TestRunner.assertTrue(!h.monitor.isPaused, "deferred: the transaction is closed")
+        }
+        do {
+            let h = harness(screen: "ok ghbdtn more", caretAt: 6)
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghbdtn", as: "привет", targetLayout: ruLayout, stillThere: { true }
+            ) { _ in }
+            TestRunner.assertTrue(!started && h.invocationCount == 0,
+                                  "the screen's word before the caret is not the expected one: nothing is erased")
+        }
+        do {
+            let h = harness(screen: "ok ghbdtn ")
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghbdtn", as: "привет", targetLayout: ruLayout, stillThere: { true }
+            ) { _ in }
+            TestRunner.assertTrue(!started && h.invocationCount == 0, "caret after a space: nothing is erased")
+        }
+        do {
+            let h = harness(screen: "ok ghbdtn")
+            h.monitor.focusedTextProvider = { nil }
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghbdtn", as: "привет", targetLayout: ruLayout, stillThere: { true }
+            ) { _ in }
+            TestRunner.assertTrue(!started && h.invocationCount == 0, "screen unreadable: nothing is erased")
+        }
+        do {
+            let h = harness(screen: "ok ghb\u{1F600}")
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghb\u{1F600}", as: "при\u{1F600}", targetLayout: ruLayout, stillThere: { true }
+            ) { _ in }
+            TestRunner.assertTrue(!started && h.invocationCount == 0, "a word with an emoji is never erased by count")
+        }
+        do {
+            let h = harness(screen: "ok ghbdtn")
+            h.monitor.isPaused = true
+            let started = h.monitor.retypeWordBeforeCaret(
+                "ghbdtn", as: "привет", targetLayout: ruLayout, stillThere: { true }
+            ) { _ in }
+            TestRunner.assertTrue(!started && h.invocationCount == 0, "another replacement in flight: no second one")
+            h.monitor.isPaused = false
+        }
+
+        // TextReplacer runs the hook right before its first backspace, after the layout switch.
+        if let trText = SourceContract.require("Core/TextReplacer.swift", "Caret-word retype wiring"),
+           let replaceBody = SourceContract.body(ofFunction: "verifyBeforeErase: (() -> Bool)? = nil,", in: trText),
+           let layoutSwitch = replaceBody.range(of: "switchToAndVerify(targetLayout)"),
+           let hook = replaceBody.range(of: "stillThere = verifyBeforeErase()"),
+           let firstErase = replaceBody.range(of: "let eraseSucceeded: Bool"),
+           let refusal = SourceContract.block(startingAt: "guard stillThere else {", in: replaceBody) {
+            TestRunner.assertTrue(
+                layoutSwitch.lowerBound < hook.lowerBound && hook.lowerBound < firstErase.lowerBound,
+                "TextReplacer: layout switch, then the caller's pre-erase check, then the first backspace"
+            )
+            TestRunner.assertTrue(
+                refusal.contains("self.complete(.cancelled") && refusal.contains("return"),
+                "TextReplacer: a refused check completes .cancelled and returns before any erase"
+            )
+        } else {
+            TestRunner.assertTrue(false, "TextReplacer.replaceCurrentWord: pre-erase hook not found — test needs updating")
+        }
+
+        // Wiring: HotkeyManager sends listed apps to the retype and ends the gesture either way.
+        guard let text = SourceContract.require("Core/HotkeyManager.swift", "Caret-word retype wiring"),
+              let caretBody = SourceContract.body(ofFunction: "private func convertWordBeforeCaret(retypeAllowed: Bool)", in: text),
+              let gate = caretBody.range(of: "SelectionPasteApps.usesPasteRoute("),
+              let write = caretBody.range(of: "AXTextSelectionService.replaceRange(") else {
+            TestRunner.assertTrue(false, "convertWordBeforeCaret: paste-app gate or AX write not found — test needs updating")
+            return
+        }
+        TestRunner.assertTrue(gate.lowerBound < write.lowerBound, "listed apps are routed BEFORE the AX caret-word write")
+        if let gateBlock = SourceContract.block(startingAt: "if SelectionPasteApps.usesPasteRoute(", in: caretBody) {
+            TestRunner.assertTrue(gateBlock.contains("retypeWordBeforeCaret("), "listed apps retype the caret word")
+            TestRunner.assertTrue(!gateBlock.contains("replaceRange"), "listed apps never write the caret word through AX")
+            if let notAllowed = SourceContract.block(startingAt: "guard retypeAllowed else {", in: gateBlock) {
+                TestRunner.assertTrue(
+                    notAllowed.contains("return true") && !notAllowed.contains("retypeWordBeforeCaret"),
+                    "after the clipboard probe a listed app's caret word is never retyped — the gesture ends"
+                )
+            } else {
+                TestRunner.assertTrue(false, "convertWordBeforeCaret: retypeAllowed guard not found — test needs updating")
+            }
+            TestRunner.assertTrue(
+                gateBlock.contains("return true")
+                    && SourceContract.occurrences(of: "return false", in: gateBlock) == 1,
+                "the gesture ends after the attempt, started or not (the one `return false` is the"
+                    + " pre-erase check's own; none leaves the branch toward undo)"
+            )
+            TestRunner.assertTrue(
+                gateBlock.contains("CFEqual(now, element)") && gateBlock.contains("caret == caretEnd")
+                    && gateBlock.contains("stillThere: stillThere"),
+                "the pre-erase check pins the same element and the same caret"
+            )
+            TestRunner.assertTrue(
+                gateBlock.contains("via: \"caret word retype\"") && gateBlock.contains("switchLayout: false"),
+                "the retype logs its own source and does not switch the layout a second time"
+            )
+        } else {
+            TestRunner.assertTrue(false, "convertWordBeforeCaret: paste-app gate block not found — test needs updating")
+        }
+
+        // A plain caret in a listed app skips the Cmd+C probe (it can copy nothing; typing during
+        // its 120 ms wait could change which word gets converted).
+        if let axBody = SourceContract.body(ofFunction: "private func convertAXSelection()", in: text),
+           let caretOnlyAt = axBody.range(of: "return .caretOnly"),
+           let routeGuard = axBody.range(of: "guard pasteRoute, let range = AXTextSelectionService.selectionRange(element) else { return .noSelection }") {
+            TestRunner.assertTrue(routeGuard.lowerBound < caretOnlyAt.lowerBound,
+                                  "only listed apps with a readable caret report .caretOnly")
+        } else {
+            TestRunner.assertTrue(false, "convertAXSelection: .caretOnly branch not found — test needs updating")
+        }
+        if let dsBody = SourceContract.body(ofFunction: "private func handleDoubleShift()", in: text),
+           let caretCase = dsBody.range(of: "case .caretOnly:"),
+           let caseEnd = dsBody[caretCase.upperBound...].range(of: "return\n") {
+            let caseBody = String(dsBody[caretCase.upperBound..<caseEnd.upperBound])
+            if let swap = caseBody.range(of: "swapLastWordInBuffer()"),
+               let caret = caseBody.range(of: "continueAfterSelectionPaths(retypeAllowed: true)") {
+                TestRunner.assertTrue(swap.lowerBound < caret.lowerBound,
+                                      "freshly typed words still convert through the buffer first")
+            } else {
+                TestRunner.assertTrue(false, "handleDoubleShift .caretOnly: buffer swap / caret word not found")
+            }
+            TestRunner.assertTrue(
+                !caseBody.contains("probeClipboardSelection"),
+                "a plain caret in a listed app goes straight to the caret word, no Cmd+C"
+            )
+            TestRunner.assertEqual(
+                SourceContract.occurrences(of: "continueAfterSelectionPaths(retypeAllowed: true)", in: text), 1,
+                "only the synchronous .caretOnly pass may retype (the probe callback passes false)"
+            )
+        } else {
+            TestRunner.assertTrue(false, "handleDoubleShift: .caretOnly branch not found — test needs updating")
+        }
+    }
+}
+
 /// Wiring of both fixes into `HotkeyManager`, read as source (driving it live
 /// would post real Cmd+C/Cmd+V into the owner's input).
 enum ClipboardProbeWiringGuardTests {

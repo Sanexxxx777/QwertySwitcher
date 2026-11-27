@@ -441,6 +441,14 @@ final class HotkeyManager {
             return
         case .noSelection:
             break
+        case .caretOnly:
+            // A plain caret in a Telegram-class app: freshly typed keys first,
+            // then the caret word in this same main-thread pass — no Cmd+C (it
+            // can copy nothing), so no key can land in between and change
+            // which word it is.
+            if keyboardMonitor?.swapLastWordInBuffer() == true { return }
+            continueAfterSelectionPaths(retypeAllowed: true)
+            return
         }
         // Freshly typed keys convert with no side effect and are the dominant
         // live case — they must run BEFORE the clipboard probe. The probe
@@ -465,6 +473,10 @@ final class HotkeyManager {
         case ended
         case selectionUnwritable
         case noSelection
+        /// `SelectionPasteApps` only: AX shows a plain caret (range readable,
+        /// length 0). Cmd+C can copy nothing there (Telegram then clears the
+        /// clipboard), so the probe is skipped.
+        case caretOnly
     }
 
     private func convertAXSelection() -> AXSelectionOutcome {
@@ -475,13 +487,14 @@ final class HotkeyManager {
         let owner = AXTextSelectionService.bundleIdentifier(of: element)
         let pasteRoute = SelectionPasteApps.usesPasteRoute(bundleID: owner)
         guard let selected = AXTextSelectionService.selectedText(element) else {
+            guard pasteRoute, let range = AXTextSelectionService.selectionRange(element) else { return .noSelection }
             // A positive range whose text can't be read is still a live
             // selection: buffer/history would convert an unrelated word.
-            if pasteRoute, let range = AXTextSelectionService.selectionRange(element), range.length > 0 {
+            if range.length > 0 {
                 DebugLog.shared.log("HK", "doubleShift: selection text unreadable — gesture ended app=\(owner ?? "?")")
                 return .ended
             }
-            return .noSelection
+            return .caretOnly
         }
         if pasteRoute {
             return pasteOverAXSelection(selected, in: element, app: owner ?? "?")
@@ -636,7 +649,9 @@ final class HotkeyManager {
                 let restored = snapshot.restoreIfUnchanged(since: restoreChangeCount, on: NSPasteboard.general)
                 DebugLog.shared.log("HK", "clipboard probe: nothing to convert, restore=\(restored ? "done" : "skipped")")
             }
-            self.continueAfterSelectionPaths()
+            // After the probe's wait a key may have changed the word: never retype
+            // a caret word chosen after the gesture.
+            self.continueAfterSelectionPaths(retypeAllowed: false)
         }
         if !sent {
             // Clipboard unreadable or changing under us: no Cmd+C, and the
@@ -646,8 +661,10 @@ final class HotkeyManager {
         }
     }
 
-    private func continueAfterSelectionPaths() {
-        if convertWordBeforeCaret() { return }
+    /// `retypeAllowed`: only the synchronous `.caretOnly` pass may erase and
+    /// retype a caret word in a listed app (`convertWordBeforeCaret`).
+    private func continueAfterSelectionPaths(retypeAllowed: Bool) {
+        if convertWordBeforeCaret(retypeAllowed: retypeAllowed) { return }
         if keyboardMonitor?.undoLastCorrection() == true { return }
         // Bundle ID logged here (nowhere else in the Double Shift chain) so a
         // recurring "nothing found" pattern for one specific app is
@@ -658,11 +675,48 @@ final class HotkeyManager {
         DebugLog.shared.log("HK", "doubleShift: no selection/buffer/history/caret word — skip app=\(app)")
     }
 
-    private func convertWordBeforeCaret() -> Bool {
+    private func convertWordBeforeCaret(retypeAllowed: Bool) -> Bool {
         guard let element = AXTextSelectionService.focusedElement(),
               let (text, caret) = AXTextSelectionService.valueAndCaret(element),
               let extracted = CaretWordExtractor.wordBeforeCaret(text: text, caretUTF16Offset: caret) else { return false }
         guard let target = convertedReplacement(for: extracted.word) else { return false }
+        // Telegram-class apps refuse the AX text write here too (field 27.11:
+        // `text set err=-25200`): erase + retype instead. Started or not, the
+        // gesture ends — undo would hit an older correction.
+        if SelectionPasteApps.usesPasteRoute(bundleID: AXTextSelectionService.bundleIdentifier(of: element)) {
+            guard retypeAllowed else {
+                DebugLog.shared.log("HK", "doubleShift: caret word after the clipboard probe — gesture ended")
+                return true
+            }
+            let word = extracted.word
+            let caretEnd = extracted.utf16Range.location + extracted.utf16Range.length
+            // Right before the first backspace: same element, same caret, same word.
+            let stillThere: () -> Bool = {
+                guard let now = AXTextSelectionService.focusedElement(), CFEqual(now, element),
+                      let (text, caret) = AXTextSelectionService.valueAndCaret(now), caret == caretEnd else { return false }
+                return CaretWordExtractor.wordBeforeCaret(text: text, caretUTF16Offset: caret)?.word == word
+            }
+            let started = keyboardMonitor?.retypeWordBeforeCaret(
+                word, as: target.text, targetLayout: target.layout, stillThere: stillThere
+            ) { [weak self] result in
+                guard let self, result == .success else { return }
+                // The replacer already switched and verified the layout; switching
+                // again here could undo a change the user made during the retype.
+                self.recordDoubleShiftSuccess(
+                    via: "caret word retype", length: word.count, targetLayout: target.layout, switchLayout: false
+                )
+                // Mechanism B classify-hook — see `convertAXSelection`'s.
+                if let sourceLang = LanguageDetector.dominantScriptLanguageCode(word) {
+                    self.keyboardMonitor?.classifyDoubleShiftGesture(
+                        word: word, sourceLang: sourceLang, targetLang: target.layout.languageCode, via: "caret"
+                    )
+                }
+            } ?? false
+            if !started {
+                DebugLog.shared.log("HK", "doubleShift: caret word not retyped — gesture ended")
+            }
+            return true
+        }
         if case .failed(let step, let error) = AXTextSelectionService.replaceRange(
             extracted.utf16Range, with: target.text, in: element
         ) {
@@ -718,11 +772,12 @@ final class HotkeyManager {
         return (converted, other)
     }
 
-    private func recordDoubleShiftSuccess(via source: String, length: Int, targetLayout: KeyboardLayout) {
+    private func recordDoubleShiftSuccess(via source: String, length: Int, targetLayout: KeyboardLayout,
+                                          switchLayout: Bool = true) {
         // Text is already converted at this point — a failed verification
         // here just means the input source stays on the old layout while the
         // (already-correct) text remains fixed; not worth aborting over.
-        _ = inputSourceManager.switchToAndVerify(targetLayout)
+        if switchLayout { _ = inputSourceManager.switchToAndVerify(targetLayout) }
         statsService.recordOptionSwitch()
         SoundService.shared.playSwitch(targetLanguageCode: targetLayout.languageCode, prefsService: prefsService)
         NotificationCenter.default.post(name: .statsUpdated, object: nil)

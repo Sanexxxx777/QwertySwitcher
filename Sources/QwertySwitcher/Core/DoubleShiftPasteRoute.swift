@@ -1,14 +1,16 @@
 import Foundation
 
-/// Apps where Double Shift must NEVER write a selection through AX
-/// (`kAXSelectedTextAttribute`). Field 27.11.2026, Telegram for macOS 13.1.0:
+/// Apps where Double Shift must NEVER write text through AX
+/// (`kAXSelectedTextAttribute`) — neither a selection nor the caret word. Field 27.11.2026, Telegram for macOS 13.1.0:
 /// the app applies the write to its text view for one frame, then reverts it
 /// from its own input model and collapses the selection — so every later step
 /// of the old chain (Cmd+C probe, caret word) saw an empty selection, and the
 /// probe's Cmd+C on that empty selection left the user's clipboard empty.
 /// There Double Shift pastes the converted selection with Cmd+V instead
 /// (`HotkeyManager.pasteOverAXSelection`): a paste goes through the app's own
-/// input model. Bundle ids only, no heuristics; add an app here only with a
+/// input model. The caret word (no selection; field 27.11 on 0.11.10:
+/// `text set err=-25200`) is erased with backspaces and retyped
+/// (`KeyboardMonitor.retypeWordBeforeCaret`). Bundle ids only, no heuristics; add an app here only with a
 /// field log showing the same "write failed / reverted" shape.
 enum SelectionPasteApps {
     static let bundleIDs: Set<String> = [

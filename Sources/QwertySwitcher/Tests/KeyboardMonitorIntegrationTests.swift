@@ -41,6 +41,9 @@ final class FakeTextReplacer: TextReplacing {
 
     private(set) var screen: String = ""
     private(set) var invocationCount = 0
+    /// Characters AFTER the caret (0 = caret at the end, the default every older
+    /// test relies on). Backspaces and the payload apply at the caret.
+    var caretFromEnd = 0
     private let inputSources: InputSourceManager
     var mode: CompletionMode = .immediate(.success)
 
@@ -50,7 +53,7 @@ final class FakeTextReplacer: TextReplacing {
     /// screen mutation — applied only for `.success`, since a real failure
     /// happens before the first destructive step (layout switch
     /// verification, in `TextReplacer`) and changes nothing on screen.
-    private var pending: (completion: (TextReplacer.Result) -> Void, applySuccess: () -> Void)?
+    private var pending: (completion: (TextReplacer.Result) -> Void, applySuccess: () -> Bool)?
 
     init(inputSources: InputSourceManager) {
         self.inputSources = inputSources
@@ -59,17 +62,21 @@ final class FakeTextReplacer: TextReplacing {
     func replaceCurrentWord(
         length: Int, replacement: String, targetLayout: KeyboardLayout,
         trailing: String?, trailingAlreadyOnScreen: Bool,
+        verifyBeforeErase: (() -> Bool)?,
         completion: @escaping (TextReplacer.Result) -> Void
     ) {
         invocationCount += 1
-        let applySuccess: () -> Void = { [weak self] in
-            guard let self else { return }
+        /// false = the caller's pre-erase check refused (nothing erased), as in TextReplacer.
+        let applySuccess: () -> Bool = { [weak self] in
+            guard let self else { return false }
             // The real TextReplacer switches the input source FIRST, before any
             // backspace/retype — matters here too: any further keys the harness
             // presses after this correction (mid-word instant-correction cases
             // keep typing the rest of the word) must render under the NEW
             // layout, exactly like a real app would see them.
             self.inputSources.switchTo(targetLayout)
+            // Same order as TextReplacer: layout first, then the pre-erase check, then the erase.
+            if let verifyBeforeErase, !verifyBeforeErase() { return false }
             let plan = TextReplacementPlan(
                 originalLength: length, replacement: replacement, trailing: trailing,
                 trailingAlreadyOnScreen: trailingAlreadyOnScreen
@@ -78,13 +85,16 @@ final class FakeTextReplacer: TextReplacing {
             // field does once there's nothing left to delete. A backspace count
             // that's too high WITHIN the existing text (the interesting bug
             // class) still eats into whatever precedes the word, same as live.
-            let backspaces = min(plan.backspaceCount, self.screen.count)
-            self.screen.removeLast(backspaces)
-            self.screen += plan.payload
+            let tail = String(self.screen.suffix(self.caretFromEnd))
+            var head = String(self.screen.dropLast(self.caretFromEnd))
+            let backspaces = min(plan.backspaceCount, head.count)
+            head.removeLast(backspaces)
+            self.screen = head + plan.payload + tail
+            return true
         }
         switch mode {
-        case .immediate(let result):
-            if result == .success { applySuccess() }
+        case .immediate(var result):
+            if result == .success, !applySuccess() { result = .cancelled }
             completion(result)
         case .deferred:
             pending = (completion: completion, applySuccess: applySuccess)
@@ -98,7 +108,8 @@ final class FakeTextReplacer: TextReplacing {
     func completePending(with result: TextReplacer.Result = .success) {
         guard let pending else { return }
         self.pending = nil
-        if result == .success { pending.applySuccess() }
+        var result = result
+        if result == .success, !pending.applySuccess() { result = .cancelled }
         pending.completion(result)
     }
 

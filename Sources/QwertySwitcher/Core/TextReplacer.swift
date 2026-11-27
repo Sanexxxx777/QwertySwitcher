@@ -27,10 +27,27 @@ struct TextReplacementPlan: Equatable {
 /// TestRunner.swift). `TextReplacer` conforms via the extension below with
 /// no behavior change; production code paths are untouched.
 protocol TextReplacing: AnyObject {
+    /// `verifyBeforeErase` (main thread, optional): runs after the layout
+    /// switch and the pacing probe, right before the first backspace; false =
+    /// `.cancelled` with nothing erased. Only callers whose erase count comes
+    /// from the screen pass it (Double Shift caret-word retype).
     func replaceCurrentWord(length: Int, replacement: String, targetLayout: KeyboardLayout,
                             trailing: String?, trailingAlreadyOnScreen: Bool,
+                            verifyBeforeErase: (() -> Bool)?,
                             completion: @escaping (TextReplacer.Result) -> Void)
     func cancelCurrentReplacement()
+}
+
+extension TextReplacing {
+    func replaceCurrentWord(length: Int, replacement: String, targetLayout: KeyboardLayout,
+                            trailing: String?, trailingAlreadyOnScreen: Bool,
+                            completion: @escaping (TextReplacer.Result) -> Void) {
+        replaceCurrentWord(
+            length: length, replacement: replacement, targetLayout: targetLayout,
+            trailing: trailing, trailingAlreadyOnScreen: trailingAlreadyOnScreen,
+            verifyBeforeErase: nil, completion: completion
+        )
+    }
 }
 
 final class ReplacementCancellationToken {
@@ -94,6 +111,7 @@ final class TextReplacer {
     func replaceCurrentWord(length: Int, replacement: String, targetLayout: KeyboardLayout,
                             trailing: String? = nil,
                             trailingAlreadyOnScreen: Bool = true,
+                            verifyBeforeErase: (() -> Bool)? = nil,
                             completion: @escaping (Result) -> Void) {
         let cancellation = ReplacementCancellationToken()
         activeCancellation?.cancel()
@@ -245,6 +263,20 @@ final class TextReplacer {
                 DebugLog.shared.log(
                     "TR", "overlay pacing: careful (forced; axReadable=\(axReadable))"
                 )
+            }
+
+            // The caller's last look at the screen, as close to the first
+            // backspace as it gets (still before it: atomicity holds).
+            if let verifyBeforeErase {
+                var stillThere = false
+                DispatchQueue.main.sync {
+                    if !cancellation.isCancelled { stillThere = verifyBeforeErase() }
+                }
+                guard stillThere else {
+                    DebugLog.shared.log("TR", "replacement not started: pre-erase check failed")
+                    self.complete(.cancelled, cancellation: cancellation, completion: completion)
+                    return
+                }
             }
 
             // Overlays get the verified erase (reads the caret back between

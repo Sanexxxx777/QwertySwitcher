@@ -424,6 +424,55 @@ extension KeyboardMonitor {
         return true
     }
 
+    // MARK: - Caret-word retype (SelectionPasteApps)
+
+    /// Double Shift on the word right before the caret in `SelectionPasteApps`
+    /// (Telegram), where the AX text write is refused (field 27.11.2026:
+    /// `caret-word write failed: text set err=-25200` — the range set was
+    /// accepted, the text set refused). The word is erased with backspaces and
+    /// retyped through `textReplacer`, the path instant and boundary corrections
+    /// already take in that app — no clipboard, and no programmatic selection
+    /// (an async revert of one would make a Cmd+V insert a second copy).
+    /// Starts only when the screen still shows `word` right before the caret
+    /// and every character of it is one backspace; returns false otherwise and
+    /// the caller ends the gesture. `stillThere` (same element, same caret,
+    /// same word) runs again right before the first backspace. `completion`
+    /// runs only when it started. Success invalidates the undo record: it
+    /// describes an older correction whose text this one may just have changed.
+    func retypeWordBeforeCaret(_ word: String, as replacement: String, targetLayout: KeyboardLayout,
+                               stillThere: @escaping () -> Bool,
+                               completion: @escaping (TextReplacer.Result) -> Void) -> Bool {
+        guard !isPaused else { return false }
+        guard Self.isSafeToEraseByBackspaces(word),
+              let focused = focusedTextProvider(),
+              CaretWordExtractor.wordBeforeCaret(text: focused.text, caretUTF16Offset: focused.caret)?.word == word
+        else {
+            DebugLog.shared.log("KM", "caret-word retype: skipped (screen not verified) len=\(word.count)")
+            return false
+        }
+        isPaused = true
+        textReplacer.replaceCurrentWord(
+            length: word.count, replacement: replacement, targetLayout: targetLayout,
+            trailing: nil, trailingAlreadyOnScreen: true, verifyBeforeErase: stillThere
+        ) { [weak self] result in
+            guard let self else { return }
+            DebugLog.shared.log("KM", "caret-word retype: \(result) len=\(word.count)")
+            if result == .success { self.switchUndoManager.invalidate() }
+            completion(result)
+            self.finishReplacement()
+        }
+        return true
+    }
+
+    /// One backspace removes exactly one of these characters: single UTF-16
+    /// units only (no emoji, no surrogate pairs, no combining marks) — the
+    /// erase count must equal what is on screen, or real text is eaten. No
+    /// U+FFFC either: that is an attachment (a custom emoji) the retype could
+    /// only replace with the bare placeholder.
+    static func isSafeToEraseByBackspaces(_ word: String) -> Bool {
+        !word.isEmpty && word.utf16.count == word.count && !word.contains("\u{FFFC}")
+    }
+
     // MARK: - Run-resync erase-length decision
 
     /// Pure decisions extracted from `swapLastWordInBuffer`'s erase-length

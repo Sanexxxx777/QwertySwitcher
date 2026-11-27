@@ -98,6 +98,7 @@ enum TestRunner {
         ClipboardProbePolicyTests.run()
         SelectionPasteRouteTests.run()
         ClipboardProbeWiringGuardTests.run()
+        CaretWordRetypeTests.run()
         ComboWindowGuardTests.run()
         RunResyncStructuralGuardTests.run()
         RunResyncPredicateTests.run()
