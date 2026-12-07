@@ -2,7 +2,7 @@
 # Локальный e2e-стенд апдейтера (10.09.2026): фиктивная версия из текущей build/, подпись k1, фид на 127.0.0.1.
 # Использование: bash Scripts/e2e-local-feed.sh prepare | serve | stop | reset. Перед serve: удалить prefs updates.lastCheckAt и перезапустить приложение; после — reset + install.sh настоящей сборки + lastSeenBuild обратно.
 set -euo pipefail
-R=/Users/sasha/Projects/products/QwertySwitcher
+R="$(cd "$(dirname "$0")/.." && pwd)"
 E="${QSW_E2E_DIR:-${TMPDIR:-/tmp}/qsw-e2e}"
 PORT=8642
 case "${1:-}" in
