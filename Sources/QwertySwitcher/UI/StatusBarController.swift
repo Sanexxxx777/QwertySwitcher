@@ -81,11 +81,9 @@ final class StatusBarController {
         button.image = Self.makeStatusImage(label: code, reason: reason)
         button.imagePosition = .imageOnly
         button.title = ""
-        if let title = reason.title {
-            button.toolTip = "\(AppIdentity.displayName) · \(title)"
-        } else {
-            button.toolTip = "\(AppIdentity.displayName) · \(languageCode) · автопереключение включено"
-        }
+        // Normal state: no tooltip (Sasha 10.12: the hover hint hung over the
+        // screen for ages). Only a blocked state keeps its reason on hover.
+        button.toolTip = reason.title.map { "\(AppIdentity.displayName) · \($0)" }
     }
 
     /// Single source of truth (see `SwitchBlockReason`) for the badge color,
