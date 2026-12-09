@@ -16,6 +16,7 @@ final class StatusBarController {
     private let updateController: UpdateController
     private let autoStartService = AutoStartService()
     private var updateStatusCancellable: AnyCancellable?
+    private let hoverHint = StatusHoverHint()
     private var mainWindow: NSWindow?
     private var exceptionsWindow: NSWindow?
     private var aboutWindow: NSWindow?
@@ -62,6 +63,7 @@ final class StatusBarController {
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button { hoverHint.attach(to: button) }
         updateStatusIcon()
         rebuildMenu()
 
@@ -81,9 +83,9 @@ final class StatusBarController {
         button.image = Self.makeStatusImage(label: code, reason: reason)
         button.imagePosition = .imageOnly
         button.title = ""
-        // Normal state: no tooltip (Sasha 10.12: the hover hint hung over the
-        // screen for ages). Only a blocked state keeps its reason on hover.
-        button.toolTip = reason.title.map { "\(AppIdentity.displayName) · \($0)" }
+        // Normal state: no hint (Sasha 10.12). A blocked state shows its reason
+        // on hover via StatusHoverHint, never `toolTip` (see that file).
+        hoverHint.text = reason.title.map { "\(AppIdentity.displayName) · \($0)" }
     }
 
     /// Single source of truth (see `SwitchBlockReason`) for the badge color,
