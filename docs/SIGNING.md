@@ -163,3 +163,6 @@ a single JSON from shulgin.is-a.dev and sends nothing about you. Оба флаг
 - **Релиз**: `./Scripts/release.sh [k1|k2]` собирает DMG+zip+appcast и
   копирует их в `~/Projects/web/store/downloads/`, но НИКОГДА сам не пушит и
   не публикует релиз — команды `git`/`gh release create` только печатаются.
+  На страницах витрины (`index.html`, `en/`, `qwerty/`, `en/qwerty/`, `llms.txt`)
+  он сам меняет старую версию на новую и дату в строке «Версия … от …»;
+  оставшееся упоминание старой версии останавливает релиз (exit 8).

@@ -128,3 +128,47 @@ echo "PASS: published archive matches the feed URL directory"
 
 [ -f "$WORK/store/downloads/QwertySwitcher-0.1.dmg" ] && [ -f "$WORK/store/downloads/QwertySwitcher-0.2.dmg" ] \
     || fail "release packaging must preserve older published artifacts"
+
+# Store pages: every mention of the old version (DMG links, JSON-LD,
+# card badge, llms.txt, dated version line) moves to the new one; another
+# product's version on the same page stays. 10.12.2026: 0.11.12 shipped
+# with 0.11.9 still on the Qwerty page.
+S2="$WORK/store2"
+mkdir -p "$S2/downloads" "$S2/qwerty" "$S2/en/qwerty"
+cat > "$S2/index.html" <<'HTML'
+<script type="application/ld+json">{"softwareVersion": "0.11.9"}</script>
+<span class="app-status">v0.11.9 · бесплатно</span>
+<a href="downloads/QwertySwitcher-0.11.9.dmg">Скачать</a>
+<span class="app-status">v1.2.0 · Living Mascot</span>
+HTML
+cat > "$S2/qwerty/index.html" <<'HTML'
+"downloadUrl": "https://shulgin.is-a.dev/store/downloads/QwertySwitcher-0.11.9.dmg",
+<a href="../downloads/QwertySwitcher-0.11.9.dmg">Скачать</a>
+<p class="q-ver">Версия 0.11.9 от 19 октября 2026, для macOS 13 и новее.</p>
+HTML
+cat > "$S2/en/qwerty/index.html" <<'HTML'
+<a href="../../downloads/QwertySwitcher-0.11.9.dmg">Download</a>
+<p class="q-ver">Version 0.11.9, 19 October 2026, for macOS 13 or later.</p>
+HTML
+printf -- '- [Qwerty Switcher](x): v0.11.9 macOS 13+ switcher\n' > "$S2/llms.txt"
+STORE_DIR="$S2" DOWNLOADS_DIR="$S2/downloads" \
+FEED_DIR="$S2/downloads/qwertyswitcher" VERSION=99.1 \
+DMG_PATH="$WORK/QwertySwitcher-99.1.dmg" ZIP_PATH="$WORK/QwertySwitcher-99.1.zip" \
+APPCAST_PATH="$WORK/publish-appcast.json" bash "$WORK/publish.sh" >/dev/null \
+    || fail "store page version bump failed on a clean fixture"
+! grep -rq '0\.11\.9' "$S2" --include='*.html' --include='*.txt' \
+    || fail "old version left on store pages: $(grep -rn '0\.11\.9' "$S2" --include='*.html' --include='*.txt')"
+[ "$(grep -rho '99\.1' "$S2" --include='*.html' --include='*.txt' | wc -l | tr -d ' ')" = "9" ] \
+    || fail "expected 9 version mentions bumped to 99.1"
+grep -q 'v1\.2\.0 · Living Mascot' "$S2/index.html" || fail "another product's version was touched"
+grep -q 'Версия 99\.1 от [0-9]\{1,2\} [^ ]* 20[0-9][0-9],' "$S2/qwerty/index.html" || fail "RU dated version line not updated"
+grep -q 'Version 99\.1, [0-9]\{1,2\} [A-Z][a-z]* 20[0-9][0-9],' "$S2/en/qwerty/index.html" || fail "EN dated version line not updated"
+# An old version the patterns do not cover must stop the release.
+printf 'Qwerty 0.11.9 in prose\n<a href="downloads/QwertySwitcher-0.11.9.dmg">x</a>\n' > "$S2/index.html"
+if STORE_DIR="$S2" DOWNLOADS_DIR="$S2/downloads" \
+   FEED_DIR="$S2/downloads/qwertyswitcher" VERSION=99.2 \
+   DMG_PATH="$WORK/QwertySwitcher-99.1.dmg" ZIP_PATH="$WORK/QwertySwitcher-99.1.zip" \
+   APPCAST_PATH="$WORK/publish-appcast.json" bash "$WORK/publish.sh" >/dev/null 2>&1; then
+    fail "a leftover old version on a store page must fail the release"
+fi
+echo "PASS: store pages carry only the new version (links, JSON-LD, badge, llms, dated line); a leftover stops the release"

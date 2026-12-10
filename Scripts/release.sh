@@ -157,14 +157,49 @@ if [ -d "$STORE_DIR" ]; then
     cp "$ZIP_PATH" "$FEED_DIR/"
     cp "$APPCAST_PATH" "$FEED_DIR/appcast.json"
 
-    for page in "$STORE_DIR/index.html" "$STORE_DIR/en/index.html"; do
-        [ -f "$page" ] || continue
-        OLD_LINK=$(grep -o 'downloads/QwertySwitcher-[0-9][^"'"'"']*\.dmg' "$page" | head -1 || true)
-        if [ -n "$OLD_LINK" ]; then
-            sed -i '' "s|$OLD_LINK|downloads/QwertySwitcher-$VERSION.dmg|g" "$page"
-            echo "  updated DMG link in $page"
-        fi
-    done
+    # Every store page that names the version: DMG links, JSON-LD
+    # softwareVersion, the «v0.11.9 ·» card badge, llms.txt and the dated
+    # «Версия … от …» / «Version …, …» line. 10.12.2026: only the card DMG
+    # link was bumped, 0.11.12 shipped with 0.11.9 on the Qwerty page.
+    # Any leftover mention of the old version fails the release (exit 8).
+    python3 - "$STORE_DIR" "$VERSION" <<'PYSTORE' || exit 8
+import datetime, re, sys
+from pathlib import Path
+store, new = Path(sys.argv[1]), sys.argv[2]
+pages = [store / f for f in ("index.html", "en/index.html", "qwerty/index.html",
+                             "en/qwerty/index.html", "llms.txt")]
+pages = [p for p in pages if p.is_file()]
+olds = set()
+for p in pages:
+    olds.update(re.findall(r"QwertySwitcher-([0-9][0-9.]*[0-9])\.dmg", p.read_text()))
+olds.discard(new)
+today = datetime.date.today()
+ru_months = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля",
+             "августа", "сентября", "октября", "ноября", "декабря"]
+ru_date = f"{today.day} {ru_months[today.month - 1]} {today.year}"
+en_date = f"{today.day} {today:%B} {today.year}"
+leftover = []
+for p in pages:
+    s = p.read_text()
+    t = s
+    for old in olds:
+        o = re.escape(old)
+        t = re.sub(rf"QwertySwitcher-{o}\.dmg", f"QwertySwitcher-{new}.dmg", t)
+        t = re.sub(rf'("softwareVersion":\s*"){o}"', rf'\g<1>{new}"', t)
+        t = re.sub(rf"\bv{o}(?=[\s·])", f"v{new}", t)
+    v = r"[0-9][0-9.]*[0-9]"
+    t = re.sub(rf"Версия {v} от \d{{1,2}} \S+ \d{{4}},", f"Версия {new} от {ru_date},", t)
+    t = re.sub(rf"Version {v}, \d{{1,2}} [A-Z][a-z]+ \d{{4}},", f"Version {new}, {en_date},", t)
+    if t != s:
+        p.write_text(t)
+        print(f"  updated version in {p}")
+    for old in olds:
+        if re.search(rf"(?<![0-9.]){re.escape(old)}(?![0-9])", t):
+            leftover.append(f"{p}: {old}")
+if leftover:
+    print("ERROR: old version still on store pages:\n  " + "\n  ".join(leftover), file=sys.stderr)
+    sys.exit(1)
+PYSTORE
 else
     echo "  note: $STORE_DIR not found — skipping publish step"
 fi
