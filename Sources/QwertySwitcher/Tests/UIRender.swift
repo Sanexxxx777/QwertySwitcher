@@ -5,8 +5,11 @@ import SwiftUI
 /// `QwertySwitcher --test --render-ui <dir>`: every page of the settings window
 /// as PNG, both themes, without starting the app (no event tap, isolated
 /// defaults, no focus). For design review and store screenshots.
-/// `QSW_RENDER_STATS=corrections,layouts,doubleShift` fills the counters.
+/// `QSW_RENDER_STATS=corrections,layouts,doubleShift` fills the counters,
+/// `QSW_RENDER_SCALE=4` doubles the usual 2x (video close-ups).
 enum UIRender {
+    private static let scale = Int(ProcessInfo.processInfo.environment["QSW_RENDER_SCALE"] ?? "") ?? 2
+
     static func run(to directory: URL) -> Int {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -73,7 +76,7 @@ enum UIRender {
         // Drawn in-process, not with `screencapture`: that needs an unlocked screen.
         guard let frame = window.contentView?.superview ?? window.contentView,
               let bitmap = NSBitmapImageRep(
-                  bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
+                  bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
               ) else { return false }
