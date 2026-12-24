@@ -294,7 +294,10 @@ final class StatusBarController {
     }
 
     @objc private func openSettings() {
-        if let w = mainWindow, w.isVisible {
+        // Not `isVisible`: that is false for a window minimized to the Dock,
+        // and a second one would open next to it.
+        if let w = mainWindow {
+            if w.isMiniaturized { w.deminiaturize(nil) }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -357,18 +360,18 @@ final class StatusBarController {
     /// icon appears while ≥1 tracked window is open) and self-removes the
     /// close observer the moment the window actually closes — these windows
     /// (`isReleasedWhenClosed = false`, but re-created from scratch on every
-    /// reopen after a close, see the `openXxx` guards above) would otherwise
-    /// leave one dead observer behind per open/close cycle over a long
-    /// session. Kept here so the
-    /// Dock-icon bookkeeping lives in exactly one place.
+    /// reopen after a close, see `openSettings`) would otherwise leave one
+    /// dead observer behind per open/close cycle over a long session.
     private func trackWindowForDockIcon(_ window: NSWindow) {
         DockIconController.shared.windowOpened()
         var observer: NSObjectProtocol?
         observer = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
+        ) { [weak self] _ in
             DockIconController.shared.windowClosed()
             if let observer { NotificationCenter.default.removeObserver(observer) }
+            // After AppKit has finished closing it.
+            DispatchQueue.main.async { self?.mainWindow = nil }
         }
     }
 

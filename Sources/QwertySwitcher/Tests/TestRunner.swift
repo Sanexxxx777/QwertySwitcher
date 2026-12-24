@@ -112,6 +112,7 @@ enum TestRunner {
         PasteNoFormatGuardTests.run()
         StatusInkContrastTests.run()
         PlateContrastTests.run()
+        WordsPageTests.run()
         KeyboardDemoTests.run()
         SecureInputAXTierTests.run()
         CallbackDurationThresholdTests.run()

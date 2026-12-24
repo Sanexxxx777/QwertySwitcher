@@ -48,6 +48,7 @@ struct ExceptionsView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        .onAppear { viewModel.refresh() }
     }
 
     // MARK: - Word Exceptions
@@ -664,6 +665,17 @@ final class ExceptionsViewModel: ObservableObject {
         let personalWords = Self.computePersonalWords(personalFrequencyStore)
         self.allPersonalWords = personalWords
         self.personalWordsTop20 = Array(personalWords.sorted { $0.count > $1.count }.prefix(20))
+    }
+
+    /// The page now lives as long as the settings window: words learned or
+    /// settings imported meanwhile must be there when it is opened again.
+    func refresh() {
+        wordExceptions = exceptionsService.wordExceptions
+        appProfiles = exceptionsService.appProfiles
+        autoLearned = exceptionsService.autoLearned
+        snippets = snippetService.snippets
+        learnedWords = Self.computeLearnedWords(learnedWordsStore)
+        refreshPersonalWords()
     }
 
     func addWord(_ word: String) {

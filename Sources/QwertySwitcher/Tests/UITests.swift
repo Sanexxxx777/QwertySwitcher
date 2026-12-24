@@ -246,6 +246,31 @@ enum PlateContrastTests {
     }
 }
 
+/// The words page lives as long as the settings window, so opening it again has
+/// to show what the services hold now, not what they held at launch.
+enum WordsPageTests {
+    static func run() {
+        TestRunner.section("Words page — refresh")
+        let suite = "qsw.words-page.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            TestRunner.assertTrue(false, "isolated defaults")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let exceptions = ExceptionsService(defaults: defaults)
+        let snippets = SnippetService(defaults: defaults)
+        let page = ExceptionsViewModel(exceptionsService: exceptions, snippetService: snippets)
+
+        exceptions.addWordException("кубер")
+        exceptions.setProfile(AppProfile(blockHotkeys: true), for: "com.example.app")
+        snippets.setSnippet(trigger: "адр", replacement: "Улица, 1")
+        page.refresh()
+
+        TestRunner.assertTrue(page.wordExceptions.contains("кубер"), "a word added behind the page is shown")
+        TestRunner.assertTrue(page.appProfiles["com.example.app"]?.blockHotkeys == true, "so is an app profile")
+        TestRunner.assertTrue(page.snippets["адр"] == "Улица, 1", "and a snippet")
+    }
+}
 
 enum DockIconPolicyTests {
     static func run() {
