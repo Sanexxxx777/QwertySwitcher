@@ -3360,7 +3360,7 @@ enum ReleaseReviewFixesTests {
         }
     }
 }
-#endif
+
 
 
 /// The main window's keyboard types a word and rewrites it. Every scenario is
@@ -3423,3 +3423,4 @@ enum KeyboardDemoTests {
         }
     }
 }
+#endif
