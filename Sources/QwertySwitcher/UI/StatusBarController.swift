@@ -18,6 +18,9 @@ final class StatusBarController {
     private var updateStatusCancellable: AnyCancellable?
     private let hoverHint = StatusHoverHint()
     private var mainWindow: NSWindow?
+    /// Own flag, not `isVisible`: that is false for a window minimized to the
+    /// Dock, and a second one would open next to it.
+    private var isMainWindowOpen = false
     /// Set by AppDelegate. The one guaranteed way back to onboarding after the
     /// window was closed — without it a dismissed onboarding is lost until the
     /// app is restarted (the app is `.accessory`, so there is no Dock/Cmd+Tab
@@ -294,9 +297,7 @@ final class StatusBarController {
     }
 
     @objc private func openSettings() {
-        // Not `isVisible`: that is false for a window minimized to the Dock,
-        // and a second one would open next to it.
-        if let w = mainWindow {
+        if let w = mainWindow, isMainWindowOpen {
             if w.isMiniaturized { w.deminiaturize(nil) }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -363,6 +364,7 @@ final class StatusBarController {
     /// reopen after a close, see `openSettings`) would otherwise leave one
     /// dead observer behind per open/close cycle over a long session.
     private func trackWindowForDockIcon(_ window: NSWindow) {
+        isMainWindowOpen = true
         DockIconController.shared.windowOpened()
         var observer: NSObjectProtocol?
         observer = NotificationCenter.default.addObserver(
@@ -370,8 +372,7 @@ final class StatusBarController {
         ) { [weak self] _ in
             DockIconController.shared.windowClosed()
             if let observer { NotificationCenter.default.removeObserver(observer) }
-            // After AppKit has finished closing it.
-            DispatchQueue.main.async { self?.mainWindow = nil }
+            self?.isMainWindowOpen = false
         }
     }
 
