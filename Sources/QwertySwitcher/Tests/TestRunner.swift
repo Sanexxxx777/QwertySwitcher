@@ -146,6 +146,7 @@ enum TestRunner {
         TerminalAppsTests.run()
         ShortTokenTests.run()
         BigramTablesTests.run()
+        LetterModelTests.run()
         UpdatesTests.run()
         SingleInstanceLockTests.run()
         DictionaryIndexTests.run()

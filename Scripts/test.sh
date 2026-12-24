@@ -62,6 +62,8 @@ if [ "$CAN_BUILD_FULL_APP" = true ]; then
         echo "=== Port parity — golden decisions (Python vs Swift) ==="
         python3 "$PROJECT_DIR/Scripts/research/false_switch_sim.py" \
             --check-golden "$PROJECT_DIR/Scripts/research/golden_decisions.json" || GOLDEN_STATUS=$?
+        python3 "$PROJECT_DIR/Scripts/research/letter_model_sim.py" \
+            --check-golden "$PROJECT_DIR/Scripts/research/letter_model_golden.json" || GOLDEN_STATUS=$?
     else
         echo "note: python3 not found — skipping golden-decisions port-parity check"
     fi

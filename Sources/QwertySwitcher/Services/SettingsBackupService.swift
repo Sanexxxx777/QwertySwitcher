@@ -55,6 +55,8 @@ struct PreferencesBackup: Codable, Equatable {
     /// Optional so backups written before this key existed still decode;
     /// nil on import leaves the current value untouched.
     let islandInTerminalsEnabled: Bool?
+    /// Optional for the same reason.
+    let letterModelEnabled: Bool?
     let activeLayoutIDs: [String]
     let themePreference: String
 }
@@ -124,6 +126,7 @@ final class SettingsBackupService {
                 smartCaseEnabled: prefsService.isSmartCaseEnabled,
                 verboseLogEnabled: prefsService.isVerboseLogEnabled,
                 islandInTerminalsEnabled: prefsService.isIslandInTerminalsEnabled,
+                letterModelEnabled: prefsService.isLetterModelEnabled,
                 activeLayoutIDs: prefsService.activeLayoutIDs,
                 themePreference: prefsService.themePreference.rawValue
             ),
@@ -247,6 +250,9 @@ final class SettingsBackupService {
         prefsService.isVerboseLogEnabled = prefs.verboseLogEnabled
         if let islandInTerminals = prefs.islandInTerminalsEnabled {
             prefsService.isIslandInTerminalsEnabled = islandInTerminals
+        }
+        if let letterModel = prefs.letterModelEnabled {
+            prefsService.isLetterModelEnabled = letterModel
         }
         prefsService.activeLayoutIDs = prefs.activeLayoutIDs
         prefsService.themePreference = ThemePreference(rawValue: prefs.themePreference) ?? .system

@@ -89,6 +89,14 @@ final class PreferencesService {
         set { defaults.set(newValue, forKey: keyPrefix + "smartCase") }
     }
 
+    /// Judges a word that is in neither dictionary by its letter order
+    /// (`LetterModel`) instead of the junk-override heuristic. Off by default
+    /// until the owner has field numbers.
+    var isLetterModelEnabled: Bool {
+        get { defaults.object(forKey: keyPrefix + "letterModel") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: keyPrefix + "letterModel") }
+    }
+
     /// Adds per-word telemetry (`detect: noSwitch`, `word too short`) to the
     /// debug log — off by default, since it made up 72% of a real user's log
     /// and drowned out the events worth reading. Key shared with `DebugLog`.

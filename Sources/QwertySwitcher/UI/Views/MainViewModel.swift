@@ -74,6 +74,9 @@ final class MainViewModel: ObservableObject {
     @Published var isSmartCaseEnabled: Bool {
         didSet { prefsService.isSmartCaseEnabled = isSmartCaseEnabled }
     }
+    @Published var isLetterModelEnabled: Bool {
+        didSet { prefsService.isLetterModelEnabled = isLetterModelEnabled }
+    }
     /// Mechanism A/B/C (learning_spec.md — обучение на паттернах). Beyond
     /// the plain preference write every other toggle here does, this one
     /// also has to reach `KeyboardMonitor`'s already-live `LearnedWordsStore`/
@@ -224,6 +227,7 @@ final class MainViewModel: ObservableObject {
         self.isInstantCorrectionEnabled = prefsService.isInstantCorrectionEnabled
         self.isSnippetExpansionEnabled = prefsService.isSnippetExpansionEnabled
         self.isSmartCaseEnabled = prefsService.isSmartCaseEnabled
+        self.isLetterModelEnabled = prefsService.isLetterModelEnabled
         self.isLearningEnabled = prefsService.isLearningEnabled
         self.isVerboseLogEnabled = prefsService.isVerboseLogEnabled
         self.isGameModeEnabled = prefsService.isGameModeEnabled
@@ -391,6 +395,7 @@ final class MainViewModel: ObservableObject {
         isInstantCorrectionEnabled = prefsService.isInstantCorrectionEnabled
         isSnippetExpansionEnabled = prefsService.isSnippetExpansionEnabled
         isSmartCaseEnabled = prefsService.isSmartCaseEnabled
+        isLetterModelEnabled = prefsService.isLetterModelEnabled
         isLearningEnabled = prefsService.isLearningEnabled
         isVerboseLogEnabled = prefsService.isVerboseLogEnabled
         isPerAppLayoutEnabled = perAppLayoutService.isEnabled

@@ -81,6 +81,11 @@ final class WordDictionary {
         }
         return (possible, plausible)
     }
+    /// `LetterModel` per language, built on first demand only (the feature is
+    /// off by default and must cost nothing then). Same lock as the index.
+    private var letterModels: [String: LetterModel] = [:]
+    private var letterModelsRequested = false
+    private let letterModelsGroup = DispatchGroup()
     private let sortedWordsLock = NSLock()
     private let sortedWordsGroup = DispatchGroup()
     /// Captured at construction so `loadSortedWordsAsync` can log how long
@@ -153,6 +158,50 @@ final class WordDictionary {
         sortedWordsLock.lock()
         defer { sortedWordsLock.unlock() }
         return plausibleBigramSets[language]
+    }
+
+    /// Nil until built. The first call schedules the build on a background
+    /// queue (after the prefix index, whose word arrays it reads) and returns
+    /// at once — safe inside the event-tap callback. Callers treat nil as
+    /// "model not available", never as an answer.
+    func letterModel(language: String) -> LetterModel? {
+        sortedWordsLock.lock()
+        defer { sortedWordsLock.unlock() }
+        if let model = letterModels[language] { return model }
+        guard !letterModelsRequested else { return nil }
+        letterModelsRequested = true
+        letterModelsGroup.enter()
+        sortedWordsGroup.notify(queue: .global(qos: .utility)) { [self] in
+            defer { letterModelsGroup.leave() }
+            let started = Date()
+            sortedWordsLock.lock()
+            let words = sortedWords
+            sortedWordsLock.unlock()
+            let built = words.reduce(into: [String: LetterModel]()) { result, entry in
+                result[entry.key] = LetterModel(words: entry.value, language: entry.key)
+            }
+            sortedWordsLock.lock()
+            letterModels = built
+            sortedWordsLock.unlock()
+            let bytes = built.values.reduce(0) { $0 + $1.sizeInBytes }
+            DebugLog.shared.log(
+                "DICT", "letter model ready ms=\(Int(Date().timeIntervalSince(started) * 1000)) bytes=\(bytes)"
+            )
+        }
+        return nil
+    }
+
+    /// Whether anything ever asked for the letter model (test seam for "off costs nothing").
+    var isLetterModelRequested: Bool {
+        sortedWordsLock.lock()
+        defer { sortedWordsLock.unlock() }
+        return letterModelsRequested
+    }
+
+    /// Tests only, same role as `waitUntilPrefixIndexReady`.
+    func waitUntilLetterModelReady(timeout: TimeInterval = 60) {
+        _ = letterModel(language: "ru")
+        _ = letterModelsGroup.wait(timeout: .now() + timeout)
     }
 
     /// Exact membership in the bundled word list — binary search over the same

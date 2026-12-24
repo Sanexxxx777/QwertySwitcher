@@ -118,6 +118,8 @@ final class LanguageDetector {
         self.currentAppBundleID = Self.isTestBinary
             ? nil
             : NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        // Already switched on: have the tables ready before the first unknown word.
+        if prefsService.isLetterModelEnabled { _ = dictionary.letterModel(language: "ru") }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(appActivatedForJunkOverrideGate(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil
@@ -281,6 +283,11 @@ final class LanguageDetector {
         guard !candidates.isEmpty else {
             previousWordLanguage = currentLayout.languageCode
 
+            if let verdict = letterModelVerdict(
+                keystrokes, asTyped: currentText, currentLayout: currentLayout,
+                layouts: layouts, context: contextLanguageBeforeThisWord
+            ) { return verdict }
+
             // Junk-override, point A: neither reading scored a single point,
             // but the screen may plainly be gibberish in the CURRENT layout
             // ("русский коряво написан ⇒ пишу на английском" — owner's TODO,
@@ -324,7 +331,14 @@ final class LanguageDetector {
         let best = candidates[0]
         previousWordLanguage = best.layout.languageCode
 
-        if best.layout.id == currentLayout.id { return .noSwitch }
+        if best.layout.id == currentLayout.id {
+            // The own reading won on bigram points alone, not as a word.
+            if !best.inDictionary, let verdict = letterModelVerdict(
+                keystrokes, asTyped: currentText, currentLayout: currentLayout,
+                layouts: layouts, context: contextLanguageBeforeThisWord
+            ) { return verdict }
+            return .noSwitch
+        }
 
         // Rewriting text the user already typed correctly is the one failure
         // this feature must not have ("промахи нам не надо" — 05.08.2026, a
@@ -339,6 +353,10 @@ final class LanguageDetector {
         // language. Cost is a missed correction (recoverable — Double Shift),
         // never corrupted text (not recoverable without noticing it first).
         guard best.inDictionary else {
+            if let verdict = letterModelVerdict(
+                keystrokes, asTyped: currentText, currentLayout: currentLayout,
+                layouts: layouts, context: contextLanguageBeforeThisWord
+            ) { return verdict }
             // Junk-override, point C: exactly the guard the words-only rule
             // used to be. `best` already won on score against `own`, it is
             // just not a dictionary word — the junk-override gate is the
@@ -843,6 +861,51 @@ final class LanguageDetector {
         guard JunkMeter.isJunk(ownCore, language: ownLang, possibleBigrams: ownBigrams) else { return false }
         guard JunkMeter.isClean(targetCore, language: targetLang, possibleBigrams: targetBigrams) else { return false }
         return true
+    }
+
+    /// Opt-in replacement for junk-override (`isLetterModelEnabled`), asked only
+    /// where NO reading is a dictionary/learned word — a dictionary winner never
+    /// gets here. Nil = switched off or tables not built yet → the caller goes on
+    /// with junk-override exactly as before.
+    ///
+    /// Same vetoes as junk-override: terminals, and a context that is already
+    /// the own language. Two differences, both measured in
+    /// Scripts/research/letter_model_sim.py: the own letters may be interrupted
+    /// by keys that are letters on the RU side ("kfqa[frjv" = «лайфхаком»),
+    /// and of the two readings of a trailing key the more word-like one wins.
+    /// The TARGET core must still be one uninterrupted word, which is what
+    /// keeps "model/path" and "--flag=value" out.
+    private func letterModelVerdict(
+        _ keystrokes: [BufferedKeystroke], asTyped: String,
+        currentLayout: KeyboardLayout, layouts: [KeyboardLayout], context: String?
+    ) -> DetectionResult? {
+        guard prefsService.isLetterModelEnabled else { return nil }
+        let ownLang = currentLayout.languageCode
+        guard let target = layouts.first(where: { $0.languageCode != ownLang }),
+              let ownModel = dictionary.letterModel(language: ownLang),
+              let targetModel = dictionary.letterModel(language: target.languageCode)
+        else { return nil }
+
+        guard !isJunkOverrideBlockedByTerminal(), context != ownLang else { return .noSwitch }
+        let ownLetters = asTyped.filter { $0.isLetter }
+        guard ownLetters.count >= 3, !Self.isMixedScript(ownLetters) else { return .noSwitch }
+        if let ownCore = Self.core(of: asTyped),
+           scoreWord(ownCore, language: ownLang) > 0 || learnedHitApplies(core: ownCore, lang: ownLang) {
+            return .noSwitch
+        }
+
+        let readings = projections(keystrokes, to: target, asTyped: asTyped)
+            .filter { $0.core.count >= 4 && !Self.isMixedScript($0.core) }
+            .map { (reading: $0, cost: targetModel.cost($0.core)) }
+        guard let best = readings.min(by: { $0.cost < $1.cost }),
+              ownModel.cost(ownLetters) - best.cost > LetterModel.decisionMargin
+        else { return .noSwitch }
+
+        previousWordLanguage = target.languageCode
+        DebugLog.shared.log(
+            "KM", "detect: letter-model \(ownLang)\(ownLetters.count)→\(target.languageCode)\(best.reading.core.count)"
+        )
+        return .switchTo(layout: target, correctedWord: best.reading.replacement)
     }
 
     /// Junk-override is disabled — ONLY for junk-override, the rest of

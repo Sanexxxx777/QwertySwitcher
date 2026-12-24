@@ -711,6 +711,16 @@ struct MainView: View {
                     )
                     rowDivider
                     SettingToggleRow(
+                        icon: "character.book.closed",
+                        title: "Незнакомые слова",
+                        subtitle: "чинить жаргон, имена и редкие формы, которых нет в словаре",
+                        help: "Смотрит, какие буквы обычно стоят рядом в русских и английских словах. "
+                            + "Срабатывает после пробела, в терминалах не работает. "
+                            + "Выключено по умолчанию.",
+                        isOn: $viewModel.isLetterModelEnabled
+                    )
+                    rowDivider
+                    SettingToggleRow(
                         icon: "textformat.size",
                         title: "Умный регистр",
                         subtitle: "ПРивет → Привет; заглавная после точки",
@@ -861,6 +871,7 @@ struct MainView: View {
     private var correctionsSummary: String {
         let flags = [
             viewModel.isInstantCorrectionEnabled,
+            viewModel.isLetterModelEnabled,
             viewModel.isSmartCaseEnabled,
             viewModel.isYoficatorEnabled,
             viewModel.isSnippetExpansionEnabled,
