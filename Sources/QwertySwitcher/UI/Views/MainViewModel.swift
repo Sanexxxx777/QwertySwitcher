@@ -14,9 +14,7 @@ final class MainViewModel: ObservableObject {
     private let permissionsService = PermissionsService()
     let updateController: UpdateController
     private var isSyncingAutoSwitch = false
-    var onOpenAbout: (() -> Void)?
-    var onOpenExceptions: (() -> Void)?
-    var onOpenAuthorLinks: (() -> Void)?
+    var onDeleteLocalData: (() -> Void)?
 
     @Published var autoSwitchCount: Int = 0
     @Published var shiftSwitchCount: Int = 0

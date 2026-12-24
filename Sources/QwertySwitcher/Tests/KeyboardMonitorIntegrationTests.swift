@@ -3361,3 +3361,65 @@ enum ReleaseReviewFixesTests {
     }
 }
 #endif
+
+
+/// The main window's keyboard types a word and rewrites it. Every scenario is
+/// typed here through the real `KeyboardMonitor`, key by key, so the picture
+/// cannot promise a correction the app does not make.
+enum KeyboardDemoTests {
+    static func run() {
+        TestRunner.section("KeyboardDemo — the window's demo matches what the app really does")
+
+        let inputSources = InputSourceManager()
+        guard let enLayout = inputSources.supportedLayouts.first(where: { $0.isEnglish }),
+              let ruLayout = inputSources.supportedLayouts.first(where: { $0.isRussian }) else {
+            TestRunner.skip("EN + RU layouts are required for the demo check")
+            return
+        }
+        let dictionary = WordDictionary()
+        dictionary.waitUntilPrefixIndexReady()
+        let enReverse = InstantCorrectionFixtures.reverseMap(for: enLayout, inputSources: inputSources)
+        let environment = KeyboardMonitorTestEnvironment(inputSources: inputSources)
+        defer { environment.restore() }
+
+        for demo in KeyboardDemo.all {
+            guard let strokes = InstantCorrectionFixtures.keystrokes(for: demo.keys, reverse: enReverse) else {
+                TestRunner.assertTrue(false, "'\(demo.keys)': EN fixture can type every character")
+                continue
+            }
+            for instant in [true, false] {
+                inputSources.switchTo(demo.startsInRussian ? ruLayout : enLayout)
+                let h = KeyboardMonitorHarness(dictionary: dictionary, inputSources: inputSources)
+                h.prefs.isAutoSwitchEnabled = true
+                h.prefs.isInstantCorrectionEnabled = instant
+                h.prefs.isYoficatorEnabled = false
+                h.prefs.activeLayoutIDs = [enLayout.id, ruLayout.id]
+                h.exceptions.appExceptions = []
+                h.exceptions.wordExceptions = []
+                h.exceptions.autoLearned = [:]
+
+                // What the window shows once each key has settled.
+                let frames = demo.frames(instant ? .instant : .atSpace)
+                var real: [String] = []
+                for stroke in strokes {
+                    h.press(stroke)
+                    real.append(h.screen)
+                }
+                var shown: [String] = []
+                for count in 1...demo.keys.count {
+                    shown.append(frames.last { $0.text.count == count }?.text ?? "")
+                }
+                if !instant { // the last frame is already the rewritten word
+                    shown[shown.count - 1] = demo.typed
+                    h.press(49)
+                    TestRunner.assertEqual(h.screen, demo.result + " ", "'\(demo.typed)': rewritten at the space")
+                    TestRunner.assertEqual(frames.last?.text ?? "", demo.result, "'\(demo.typed)': the demo ends the same way")
+                }
+                TestRunner.assertEqual(
+                    real, shown, "'\(demo.typed)' (\(instant ? "instant" : "at space")): every key shows the real text"
+                )
+            }
+            TestRunner.assertEqual(demo.restingFrame(.never).text, demo.typed, "'\(demo.typed)': stays wrong while paused")
+        }
+    }
+}

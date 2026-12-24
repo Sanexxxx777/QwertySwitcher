@@ -18,9 +18,6 @@ final class StatusBarController {
     private var updateStatusCancellable: AnyCancellable?
     private let hoverHint = StatusHoverHint()
     private var mainWindow: NSWindow?
-    private var exceptionsWindow: NSWindow?
-    private var aboutWindow: NSWindow?
-    private var authorWindow: NSWindow?
     /// Set by AppDelegate. The one guaranteed way back to onboarding after the
     /// window was closed — without it a dismissed onboarding is lost until the
     /// app is restarted (the app is `.accessory`, so there is no Dock/Cmd+Tab
@@ -320,100 +317,40 @@ final class StatusBarController {
             ),
             updateController: updateController
         )
-        vm.onOpenAbout = { [weak self] in self?.openAbout() }
-        vm.onOpenExceptions = { [weak self] in self?.openExceptions() }
-        vm.onOpenAuthorLinks = { [weak self] in self?.openAuthorLinks() }
-
-        // Sizes itself to its content, so switching tabs changes the window's
-        // own height — see SmoothResizeWindow for why that has to be animated
-        // here rather than in the view.
-        let window = SmoothResizeWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
-            styleMask: [.titled, .closable],
-            backing: .buffered, defer: false
+        vm.onDeleteLocalData = { [weak self] in self?.confirmDeleteLocalData() }
+        let words = ExceptionsViewModel(
+            exceptionsService: exceptionsService, snippetService: snippetService,
+            learnedWordsStore: keyboardMonitor.learnedWordsStore,
+            personalFrequencyStore: keyboardMonitor.personalFreqStore
         )
-        window.title = AppIdentity.displayName
-        window.contentView = NSHostingView(rootView: MainView(viewModel: vm).gammaThemedRoot())
+
+        let window = Self.makeSettingsWindow(MainView(viewModel: vm, wordsModel: words))
         window.center()
-        window.isReleasedWhenClosed = false
         trackWindowForDockIcon(window)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         mainWindow = window
     }
 
-    @objc private func openExceptions() {
-        if let w = exceptionsWindow, w.isVisible {
-            w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        let vm = ExceptionsViewModel(
-            exceptionsService: exceptionsService, snippetService: snippetService,
-            learnedWordsStore: keyboardMonitor.learnedWordsStore,
-            personalFrequencyStore: keyboardMonitor.personalFreqStore
-        )
+    /// One fixed-size window with the content running under the title bar: the
+    /// sidebar goes up to the top edge, long pages scroll inside.
+    static func makeSettingsWindow<Content: View>(_ content: Content) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 440),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(origin: .zero, size: MainView.windowSize),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered, defer: false
         )
-        window.title = "Исключения"
-        window.contentView = NSHostingView(rootView: ExceptionsView(viewModel: vm).gammaThemedRoot())
-        window.center()
+        window.title = AppIdentity.displayName
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        trackWindowForDockIcon(window)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        exceptionsWindow = window
-    }
-
-    @objc private func openAbout() {
-        if let w = aboutWindow, w.isVisible {
-            w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 560),
-            styleMask: [.titled, .closable],
-            backing: .buffered, defer: false
-        )
-        window.title = "О программе"
-        window.contentView = NSHostingView(
-            rootView: AboutView { [weak self] in self?.confirmDeleteLocalData() }
-                .gammaThemedRoot()
-        )
-        window.center()
-        window.isReleasedWhenClosed = false
-        trackWindowForDockIcon(window)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        aboutWindow = window
-    }
-
-    @objc private func openAuthorLinks() {
-        if let w = authorWindow, w.isVisible {
-            w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: 360),
-            styleMask: [.titled, .closable],
-            backing: .buffered, defer: false
-        )
-        window.title = "Автор и проекты"
-        window.contentView = NSHostingView(rootView: AuthorLinksView().gammaThemedRoot())
-        window.center()
-        window.isReleasedWhenClosed = false
-        trackWindowForDockIcon(window)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        authorWindow = window
+        let host = NSHostingView(rootView: content.gammaThemedRoot())
+        // The page draws under the title bar; left alone, the host adds the
+        // title bar height on top and the window comes out 28 pt taller.
+        host.sizingOptions = []
+        window.contentView = host
+        window.setContentSize(MainView.windowSize)
+        return window
     }
 
     /// Registers a freshly-created window with `DockIconController` (Dock
@@ -422,7 +359,7 @@ final class StatusBarController {
     /// (`isReleasedWhenClosed = false`, but re-created from scratch on every
     /// reopen after a close, see the `openXxx` guards above) would otherwise
     /// leave one dead observer behind per open/close cycle over a long
-    /// session. Shared by every window this controller creates so the
+    /// session. Kept here so the
     /// Dock-icon bookkeeping lives in exactly one place.
     private func trackWindowForDockIcon(_ window: NSWindow) {
         DockIconController.shared.windowOpened()

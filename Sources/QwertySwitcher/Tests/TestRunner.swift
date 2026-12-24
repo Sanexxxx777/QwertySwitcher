@@ -28,6 +28,10 @@ enum TestRunner {
             print("Hotkeys: \(passed) passed, \(failed) failed, \(skipped) skipped")
             return failed == 0 ? 0 : 1
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--render-ui"),
+           CommandLine.arguments.indices.contains(flag + 1) {
+            return UIRender.run(to: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+        }
         print("=== Qwerty Switcher test suite ===")
         // See InputSourceManager's `layoutSwitchingIsSimulated` doc — real
         // layout switching during a --test run is an explicit, rare opt-in
@@ -107,6 +111,8 @@ enum TestRunner {
         SyntheticEventFlagsGuardTests.run()
         PasteNoFormatGuardTests.run()
         StatusInkContrastTests.run()
+        PlateContrastTests.run()
+        KeyboardDemoTests.run()
         SecureInputAXTierTests.run()
         CallbackDurationThresholdTests.run()
         TapAgeInterpretationTests.run()

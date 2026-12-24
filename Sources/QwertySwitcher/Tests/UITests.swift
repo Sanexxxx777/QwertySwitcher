@@ -220,6 +220,33 @@ enum StatusInkContrastTests {
 }
 
 
+enum PlateContrastTests {
+    static func run() {
+        TestRunner.section("Plate and accent text — measured contrast")
+
+        let pairs: [(String, NSColor, NSColor)] = [
+            ("ink on the plate", Plate.inkNS, Plate.topNS),
+            ("soft ink on the plate", Plate.inkSoftNS, Plate.topNS),
+            ("amber on the plate", Plate.amberNS, Plate.topNS),
+            ("dark ink on amber", Plate.amberInkNS, Plate.amberNS),
+        ]
+        for (name, ink, surface) in pairs {
+            let ratio = Contrast.ratio(ink, surface) ?? 0
+            TestRunner.assertTrue(ratio >= 4.5, "\(name): \(String(format: "%.2f", ratio)):1 ≥ 4.5:1")
+        }
+        for (name, appearance, surfaces) in [
+            ("light", NSAppearance.Name.aqua, StatusInk.lightSurfaces),
+            ("dark", NSAppearance.Name.darkAqua, StatusInk.darkSurfaces),
+        ] {
+            NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
+                let worst = surfaces.compactMap { Contrast.ratio(StatusInk.accentTextNS, $0) }.min() ?? 0
+                TestRunner.assertTrue(worst >= 4.5, "accent text, \(name): \(String(format: "%.2f", worst)):1 ≥ 4.5:1")
+            }
+        }
+    }
+}
+
+
 enum DockIconPolicyTests {
     static func run() {
         TestRunner.section("DockIconPolicy — reference-counted Dock icon across Settings/Exceptions/About/License/onboarding")

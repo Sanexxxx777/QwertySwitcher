@@ -4,7 +4,7 @@ struct ExceptionsView: View {
     @ObservedObject var viewModel: ExceptionsViewModel
     @Environment(\.appTheme) private var theme
     @State private var newWord = ""
-    @State private var selectedTab = 0
+    @State private var selectedTab: Int
     @State private var selectedApps: Set<String> = []
     @State private var newSnippetTrigger = ""
     @State private var newSnippetReplacement = ""
@@ -14,43 +14,26 @@ struct ExceptionsView: View {
     @State private var personalDictionaryShowAll = false
     @State private var showPersonalDictionaryShowAllConfirm = false
 
-    var body: some View {
-        ZStack {
-            AppBackground()
-            content
-        }
-        .frame(width: 460, height: 440)
+    init(viewModel: ExceptionsViewModel, tab: Int = 0) {
+        self.viewModel = viewModel
+        _selectedTab = State(initialValue: tab)
     }
 
-    private var content: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Исключения")
-                        .font(.appText(19, weight: .semibold))
-                        .foregroundColor(theme.textPrimary)
-                    Text("Что Qwerty Switcher не должен исправлять")
-                        .font(.appText(11))
-                        .foregroundColor(theme.textSecondary)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 18)
-            .padding(.bottom, 10)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageTitle(title: "Слова и шаблоны", subtitle: "Что не трогать, чему научился, что разворачивать")
 
-            // Tab picker
             Picker("", selection: $selectedTab) {
-                Text("Слова").tag(0)
+                Text("Исключения").tag(0)
                 Text("Приложения").tag(1)
-                Text("Авто-обучение").tag(2)
+                Text("Отменённые").tag(2)
                 Text("Шаблоны").tag(3)
-                Text("Обучение").tag(4)
+                Text("Выученные").tag(4)
             }
             .pickerStyle(.segmented)
-            .tint(theme.accent)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .labelsHidden()
+            .padding(.horizontal, Space.page)
+            .padding(.bottom, Space.md)
 
             // Content
             Group {
@@ -63,6 +46,7 @@ struct ExceptionsView: View {
                 default: EmptyView()
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -77,11 +61,10 @@ struct ExceptionsView: View {
                     .onSubmit { addWord() }
 
                 Button("Добавить") { addWord() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.accent)
+                    .buttonStyle(AmberButtonStyle())
                     .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.page)
 
             List {
                 ForEach(viewModel.wordExceptions.sorted(), id: \.self) { word in
@@ -96,15 +79,23 @@ struct ExceptionsView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Удалить слово \(word)")
                     }
-                    .listRowBackground(theme.bgCard)
+                    .listRowBackground(Color.clear)
                 }
             }
-            .scrollContentBackground(.hidden)
+            .wordListStyle()
+            .overlay {
+                if viewModel.wordExceptions.isEmpty {
+                    EmptyHint(icon: "hand.raised", title: "Исключений пока нет",
+                              text: "Добавьте ник, артикул или команду, и приложение не будет их трогать.")
+                }
+            }
 
-            Text("\(viewModel.wordExceptions.count) слов в исключениях")
-                .font(.caption)
-                .foregroundColor(theme.textSecondary)
-                .padding(.bottom, 8)
+            if !viewModel.wordExceptions.isEmpty {
+                Text("Слов в исключениях: \(viewModel.wordExceptions.count)")
+                    .font(.caption)
+                    .foregroundColor(theme.textSecondary)
+                    .padding(.bottom, 8)
+            }
         }
     }
 
@@ -128,7 +119,7 @@ struct ExceptionsView: View {
                     .font(.caption)
                     .foregroundColor(theme.accent)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.page)
 
             HStack(spacing: 8) {
                 Button("Выбрать все") {
@@ -166,7 +157,7 @@ struct ExceptionsView: View {
             }
             .buttonStyle(.borderless)
             .font(.caption)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.page)
 
             List {
                 ForEach(viewModel.appProfiles.keys.sorted(), id: \.self) { bundleID in
@@ -185,10 +176,7 @@ struct ExceptionsView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Выбрать профиль \(bundleID)")
 
-                        Text(bundleID)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(theme.textPrimary)
-                            .lineLimit(1)
+                        AppNameLabel(bundleID: bundleID)
                         Spacer()
 
                         ProfileFlagButton(
@@ -214,10 +202,16 @@ struct ExceptionsView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Удалить приложение \(bundleID)")
                     }
-                    .listRowBackground(theme.bgCard)
+                    .listRowBackground(Color.clear)
                 }
             }
-            .scrollContentBackground(.hidden)
+            .wordListStyle()
+            .overlay {
+                if viewModel.appProfiles.isEmpty {
+                    EmptyHint(icon: "macwindow", title: "Профилей пока нет",
+                              text: "Откройте нужную программу, вернитесь сюда и нажмите «+ Текущее приложение».")
+                }
+            }
 
             Text("\(viewModel.appProfiles.count) профилей · цветная буква означает запрет")
                 .font(.caption)
@@ -234,8 +228,8 @@ struct ExceptionsView: View {
                 Text("Запомненные исправления:")
                     .font(.caption)
                     .foregroundColor(theme.textSecondary)
-                HelpIcon(text: "Слово попадает сюда автоматически: если ты стираешь наше "
-                    + "исправление backspace'ом и вводишь заново то же самое, Qwerty Switcher "
+                HelpIcon(text: "Слово попадает сюда автоматически: если вы стираете "
+                    + "исправление и набираете то же самое заново, Qwerty Switcher "
                     + "больше не будет его трогать.")
                 Spacer()
                 if !viewModel.autoLearned.isEmpty {
@@ -244,23 +238,12 @@ struct ExceptionsView: View {
                         .foregroundColor(theme.accentDeep)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.page)
 
             if viewModel.autoLearned.isEmpty {
-                Spacer()
-                VStack(spacing: 8) {
-                    Image(systemName: "brain")
-                        .font(.system(size: 32))
-                        .foregroundColor(theme.textSecondary.opacity(0.3))
-                    Text("Пока пусто")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(theme.textSecondary)
-                    Text("Исключение появится после полного удаления\nисправления и точного повторного ввода")
-                        .font(.system(size: 12))
-                        .foregroundColor(theme.textSecondary.opacity(0.6))
-                        .multilineTextAlignment(.center)
-                }
-                Spacer()
+                EmptyHint(icon: "arrow.uturn.backward", title: "Пока пусто",
+                          text: "Сотрите исправление и наберите то же самое ещё раз: "
+                              + "слово появится здесь, и приложение его больше не тронет.")
             } else {
                 List {
                     ForEach(Array(viewModel.autoLearned.keys.sorted()), id: \.self) { key in
@@ -280,10 +263,10 @@ struct ExceptionsView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Удалить запомнённое исправление \(key)")
                         }
-                        .listRowBackground(theme.bgCard)
+                        .listRowBackground(Color.clear)
                     }
                 }
-                .scrollContentBackground(.hidden)
+                .wordListStyle()
             }
         }
     }
@@ -301,14 +284,13 @@ struct ExceptionsView: View {
                         newSnippetReplacement = ""
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.accent)
+                .buttonStyle(AmberButtonStyle())
                 .disabled(
                     newSnippetTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || newSnippetReplacement.isEmpty
                 )
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.page)
 
             TextEditor(text: $newSnippetReplacement)
                 .font(.system(size: 12))
@@ -327,7 +309,7 @@ struct ExceptionsView: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Space.page)
 
             List {
                 ForEach(viewModel.snippets.keys.sorted(), id: \.self) { trigger in
@@ -350,10 +332,16 @@ struct ExceptionsView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Удалить шаблон \(trigger)")
                     }
-                    .listRowBackground(theme.bgCard)
+                    .listRowBackground(Color.clear)
                 }
             }
-            .scrollContentBackground(.hidden)
+            .wordListStyle()
+            .overlay {
+                if viewModel.snippets.isEmpty {
+                    EmptyHint(icon: "text.badge.plus", title: "Шаблонов пока нет",
+                              text: "Например, addr развернётся в ваш адрес, как только нажмёте пробел.")
+                }
+            }
 
             Text("Срабатывает после пробела или знака · данные остаются на Mac")
                 .font(.caption)
@@ -367,7 +355,7 @@ struct ExceptionsView: View {
     private var learningTab: some View {
         VStack(spacing: 8) {
             learnedWordsSection
-            Divider().padding(.horizontal, 16)
+            Divider().padding(.horizontal, Space.page)
             personalDictionarySection
             Spacer(minLength: 0)
         }
@@ -407,9 +395,9 @@ struct ExceptionsView: View {
                 Text("Выученные слова:")
                     .font(.caption)
                     .foregroundColor(theme.textSecondary)
-                HelpIcon(text: "Слово попадает сюда, если ты дважды исправил его Double Shift "
+                HelpIcon(text: "Слово попадает сюда, если вы дважды исправили его Double Shift "
                     + "в течение 30 дней. После этого Qwerty Switcher исправляет его сам, без "
-                    + "твоего участия.")
+                    + "вашего участия.")
                 Spacer()
                 if !viewModel.learnedWords.isEmpty {
                     Button("Забыть все") { showRemoveAllLearnedConfirm = true }
@@ -417,7 +405,7 @@ struct ExceptionsView: View {
                         .foregroundColor(theme.accentDeep)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.page)
 
             if viewModel.learnedWords.isEmpty {
                 VStack(spacing: 2) {
@@ -455,11 +443,11 @@ struct ExceptionsView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Забыть слово \(entry.word)")
                         }
-                        .listRowBackground(theme.bgCard)
+                        .listRowBackground(Color.clear)
                     }
                 }
-                .scrollContentBackground(.hidden)
-                .frame(maxHeight: 110)
+                .wordListStyle()
+                .frame(maxHeight: 190)
             }
         }
     }
@@ -480,8 +468,8 @@ struct ExceptionsView: View {
                     .foregroundColor(theme.textSecondary)
                 }
                 .buttonStyle(.plain)
-                HelpIcon(text: "Слова, которые ты часто печатал и они прошли без исправления. "
-                    + "Используются только на границе слова. Это история твоего набора — "
+                HelpIcon(text: "Слова, которые вы часто печатали и они прошли без исправления. "
+                    + "Используются только на границе слова. Это история вашего набора — "
                     + "хранится только на этом Mac и не входит в резервную копию настроек.")
                 Spacer()
                 if viewModel.personalWordsCount > 0 {
@@ -490,7 +478,7 @@ struct ExceptionsView: View {
                         .foregroundColor(theme.accentDeep)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.page)
 
             if personalDictionaryExpanded {
                 let rows = personalDictionaryShowAll ? viewModel.allPersonalWords : viewModel.personalWordsTop20
@@ -498,7 +486,7 @@ struct ExceptionsView: View {
                     Text("Пока пусто")
                         .font(.system(size: 11))
                         .foregroundColor(theme.textSecondary.opacity(0.6))
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, Space.page)
                 } else {
                     List {
                         ForEach(rows) { entry in
@@ -517,11 +505,11 @@ struct ExceptionsView: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Забыть слово \(entry.word)")
                             }
-                            .listRowBackground(theme.bgCard)
+                            .listRowBackground(Color.clear)
                         }
                     }
-                    .scrollContentBackground(.hidden)
-                    .frame(maxHeight: 90)
+                    .wordListStyle()
+                    .frame(maxHeight: 170)
 
                     if !personalDictionaryShowAll && viewModel.personalWordsCount > viewModel.personalWordsTop20.count {
                         Button("Показать все (\(viewModel.personalWordsCount))") {
@@ -529,11 +517,48 @@ struct ExceptionsView: View {
                         }
                         .font(.system(size: 11))
                         .foregroundColor(theme.accent)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, Space.page)
                     }
                 }
             }
         }
+    }
+}
+
+private extension View {
+    /// Rows lie on the page itself, lined up with its margins.
+    func wordListStyle() -> some View {
+        listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, Space.page - 8)
+    }
+}
+
+/// Icon and name of an installed app; its identifier when the app is not on
+/// this Mac.
+private struct AppNameLabel: View {
+    @Environment(\.appTheme) private var theme
+    let bundleID: String
+
+    var body: some View {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        HStack(spacing: 8) {
+            if let url {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                    .resizable()
+                    .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
+                Text(FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""))
+                    .font(.appText(12, weight: .medium))
+                    .foregroundStyle(theme.textPrimary)
+            } else {
+                Text(bundleID)
+                    .font(.appText(12))
+                    .foregroundStyle(theme.textSecondary)
+            }
+        }
+        .lineLimit(1)
+        .help(bundleID)
     }
 }
 

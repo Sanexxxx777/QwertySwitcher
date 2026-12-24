@@ -13,6 +13,14 @@ leave the Mac. Network is used only if you enable update checks: once a day
 the app fetches a single JSON from shulgin.is-a.dev and sends nothing about
 you (see Privacy below). Free and offline since 0.10.0 — no license/trial.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-dark.png">
+  <img src="docs/images/window-light.png" width="800" alt="Qwerty Switcher main window: a drawn keyboard retypes ghbdtn as привет">
+</picture>
+
+The keyboard in the window replays real corrections: every demo word is typed
+through the production `KeyboardMonitor` in the test suite, key by key.
+
 ## How it works
 
 - **`CGEventTap`** (`.defaultTap`, session tap with an HID-level fallback)
@@ -26,6 +34,11 @@ you (see Privacy below). Free and offline since 0.10.0 — no license/trial.
      false positive never counts as a word
   2. N-gram scoring (common/forbidden letter bigrams per language)
   3. Word-frequency bonus + a context bias toward the previous word's language
+- **Unknown words** (opt-in): a 59 KB letter-trigram table, trained at launch on
+  the bundled word lists, decides which reading of a word missing from the
+  dictionary looks like a word. On ~82,000 fresh samples it cut false switches
+  from 301 to 156 and raised fixes of unseen words from ~34 to 93 % (ru) and
+  from ~55 to 96 % (en).
 - On a confident match, the word is erased with synthetic backspace events and
   retyped through `TISSelectInputSource` + `UCKeyTranslate`, one character per
   `CGEvent` — batching more than that silently drops keystrokes in

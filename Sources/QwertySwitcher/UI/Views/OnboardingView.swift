@@ -20,14 +20,11 @@ struct OnboardingView: View {
             AppBackground()
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(theme.accent.opacity(0.14))
-                        Text("QS")
-                            .font(.appMono(15, weight: .bold))
-                            .foregroundStyle(theme.accentLight)
-                    }
-                    .frame(width: 40, height: 40)
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 48, height: 48)
+                        .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Настройка Qwerty Switcher")
@@ -266,8 +263,8 @@ struct AppButton: View {
 
     private var foreground: Color {
         switch style {
-        case .primary:   return .white
-        case .secondary: return theme.accent
+        case .primary:   return Plate.amberInk
+        case .secondary: return theme.accentText
         case .ghost:     return theme.textPrimary
         case .disabled:  return theme.textSecondary
         }
@@ -276,14 +273,14 @@ struct AppButton: View {
         Group {
             switch style {
             case .primary:
-                LinearGradient(colors: [theme.accent, theme.accentDeep], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [Plate.amberLight, Plate.amber], startPoint: .top, endPoint: .bottom)
                     .opacity(isHovered ? 1.0 : 0.95)
             case .secondary:
                 theme.accent.opacity(isHovered ? 0.22 : 0.12)
             case .ghost:
-                Color.white.opacity(isHovered ? 0.1 : 0.05)
+                theme.textPrimary.opacity(isHovered ? 0.1 : 0.05)
             case .disabled:
-                Color.white.opacity(0.04)
+                theme.textPrimary.opacity(0.04)
             }
         }
     }
@@ -291,8 +288,8 @@ struct AppButton: View {
         switch style {
         case .primary:   return .clear
         case .secondary: return theme.accent.opacity(isHovered ? 0.55 : 0.35)
-        case .ghost:     return Color.white.opacity(isHovered ? 0.25 : 0.14)
-        case .disabled:  return Color.white.opacity(0.08)
+        case .ghost:     return theme.textPrimary.opacity(isHovered ? 0.25 : 0.14)
+        case .disabled:  return theme.textPrimary.opacity(0.08)
         }
     }
 }

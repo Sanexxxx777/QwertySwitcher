@@ -22,6 +22,8 @@ enum Space {
     static let lg: CGFloat = 16
     /// Window margin.
     static let xl: CGFloat = 20
+    /// Side margin of a settings page.
+    static let page: CGFloat = 24
 }
 
 // MARK: - Corner radii
@@ -35,18 +37,50 @@ enum Space {
 enum Radius {
     /// Outer card / hero panel.
     static let card: CGFloat = 12
-    /// Tab bar track.
-    static let tabTrack: CGFloat = 10
-    /// Padding between the track's edge and the selected thumb.
-    static let tabInset: CGFloat = 3
-    /// tabTrack − tabInset.
-    static var tabThumb: CGFloat { tabTrack - tabInset }
-    /// Keycap base (the key's body).
-    static func keycapBase(_ size: CGFloat) -> CGFloat { size * 0.30 }
-    /// Inset of the key's top face inside its body.
-    static let keycapFaceInset: CGFloat = 2
-    /// keycapBase − keycapFaceInset.
-    static func keycapFace(_ size: CGFloat) -> CGFloat { keycapBase(size) - keycapFaceInset }
+    /// Keyboard plate on the main screen: one step above a card, it is the
+    /// largest object in the window.
+    static let plate: CGFloat = 18
+    /// Sidebar row highlight.
+    static let sidebarRow: CGFloat = 8
+}
+
+// MARK: - Keyboard plate
+//
+// The plate is an object with its own fixed colors, the same in both themes:
+// graphite body, amber from the app icon for what is lit. Amber never carries
+// white text (2.1:1), its ink is `amberInk` (≥ 7:1, asserted in UITests).
+
+enum Plate {
+    static let inkNS = srgb(0xF4F1EC)
+    static let inkSoftNS = srgb(0xA9A49C)
+    static let topNS = srgb(0x232126)
+    static let bottomNS = srgb(0x151417)
+    static let amberNS = srgb(0xF2A24B)
+    static let amberDeepNS = srgb(0xC77A20)
+    static let amberInkNS = srgb(0x2A1803)
+
+    static let ink = Color(nsColor: inkNS)
+    static let inkSoft = Color(nsColor: inkSoftNS)
+    static let top = Color(nsColor: topNS)
+    static let bottom = Color(nsColor: bottomNS)
+    static let amber = Color(nsColor: amberNS)
+    static let amberLight = Color(nsColor: srgb(0xF9BE78))
+    static let amberDeep = Color(nsColor: amberDeepNS)
+    static let amberInk = Color(nsColor: amberInkNS)
+    static let green = Color(nsColor: srgb(0x4CD97B))
+    static let red = Color(nsColor: srgb(0xFF6B60))
+    static let keyTop = Color(nsColor: srgb(0x3A373F))
+    static let keyBottom = Color(nsColor: srgb(0x2E2B32))
+    static let keyBase = Color(nsColor: srgb(0x0D0C0E))
+    static let warmTop = Color(nsColor: srgb(0x4A3A2A))
+    static let warmBottom = Color(nsColor: srgb(0x3A2D21))
+
+    private static func srgb(_ hex: UInt32) -> NSColor {
+        NSColor(srgbRed: Double((hex >> 16) & 0xFF) / 255.0,
+                green: Double((hex >> 8) & 0xFF) / 255.0,
+                blue: Double(hex & 0xFF) / 255.0,
+                alpha: 1)
+    }
 }
 
 // MARK: - Status ink
@@ -109,6 +143,8 @@ enum StatusInk {
     static let amberNS = pair(light: srgb(0x9C5B00), dark: srgb(0xFF9F0A))
     /// systemRed darkened for light (4.54:1) / lightened for dark (4.52:1).
     static let redNS = pair(light: srgb(0xC92F26), dark: srgb(0xFF685F))
+    /// Brand amber for small text (links, buttons).
+    static let accentTextNS = pair(light: srgb(0x935200), dark: srgb(0xF2A24B))
 
     static var green: Color { Color(nsColor: greenNS) }
     static var amber: Color { Color(nsColor: amberNS) }

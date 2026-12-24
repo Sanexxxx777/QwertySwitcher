@@ -3,96 +3,60 @@ import SwiftUI
 struct AboutView: View {
     let onDeleteLocalData: () -> Void
     @Environment(\.appTheme) private var theme
+    @State private var showsPolicy = false
 
     var body: some View {
-        ZStack {
-            AppBackground()
-            content
-        }
-        .frame(width: 500, height: 560)
-    }
-
-    private var content: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("О программе")
-                    .font(.appText(18, weight: .semibold))
-                    .foregroundStyle(theme.textPrimary)
-                Spacer()
+        SettingsPage(title: "О программе", subtitle: "Бесплатно, без подписки и рекламы") {
+            SettingsGroup {
+                infoRow("Словарь", "≈697 000 слов, русские и английские")
+                RowDivider(inset: Space.md)
+                infoRow("Как работает", "фильтр Блума и точная проверка по словарю")
+                RowDivider(inset: Space.md)
+                infoRow("Приватность", "ввод остаётся на Mac, телеметрии нет")
+                RowDivider(inset: Space.md)
+                infoRow("Автор", "Александр Шульгин, @Aleksandr_NFA")
             }
-            .padding(22)
 
-            ScrollView {
-                VStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(theme.accent.opacity(0.14))
-                    Text("QS")
-                        .font(.appMono(28, weight: .bold))
-                        .foregroundStyle(theme.accentLight)
+            AuthorLinksView()
+
+            SettingsGroup(title: "Ваши данные") {
+                HStack {
+                    RowText(title: "Политика приватности", subtitle: "что хранится и что никуда не уходит")
+                    Spacer()
+                    LinkButton(showsPolicy ? "Свернуть" : "Прочитать") { showsPolicy.toggle() }
                 }
-                .frame(width: 72, height: 72)
-
-                VStack(spacing: 3) {
-                    Text(AppIdentity.displayName)
-                        .font(.appText(22, weight: .semibold))
-                        .foregroundColor(theme.textPrimary)
-                    Text("Версия \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")")
-                        .font(.appText(12))
-                        .foregroundColor(theme.textSecondary)
-                }
-
-                Rectangle().fill(theme.border).frame(height: 1).padding(.horizontal, 40)
-
-                VStack(spacing: 8) {
-                    infoRow("Словарь", "≈697 000 слов (RU + EN)")
-                    infoRow("Движок", "Bloom-фильтр + точная проверка по словарю")
-                    infoRow("Горячие клавиши", "Shift / Double Shift / L+R Shift")
-                    infoRow("Аналитика", "Нет (privacy-first)")
-                    infoRow("Статус", "Бесплатно, без подписки")
-                    infoRow("Приватность", "Ввод — локально, 0 телеметрии")
-                    infoRow("Автор", "Александр Шульгин · @Aleksandr_NFA")
-                }
-                .padding(.horizontal, 24)
-
-                Rectangle().fill(theme.border).frame(height: 1).padding(.horizontal, 40)
-
-                    Text("Весь ввод обрабатывается локально и никогда не покидает Mac.")
-                    .font(.appText(11))
-                    .foregroundColor(theme.textMuted)
-                    .multilineTextAlignment(.center)
-
+                .settingsRowPadding()
+                if showsPolicy {
+                    RowDivider(inset: Space.md)
                     Text(PrivacyService.policyText)
-                        .font(.appText(10))
-                        .foregroundColor(theme.textSecondary)
+                        .font(.appText(12))
+                        .foregroundStyle(theme.textSecondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .settingsCard(cornerRadius: 10)
-                        .padding(.horizontal, 18)
-
-                    Button("Удалить все локальные данные…", action: onDeleteLocalData)
-                        .buttonStyle(.borderless)
-                        .foregroundColor(theme.accentRed)
-                        .font(.appText(11, weight: .medium))
-                        .padding(.bottom, 14)
-
-                    Spacer()
+                        .settingsRowPadding()
                 }
+                RowDivider(inset: Space.md)
+                HStack {
+                    RowText(title: "Удалить всё", subtitle: "настройки, статистика, выученные слова и логи")
+                    Spacer()
+                    LinkButton("Удалить данные…", color: theme.accentRed, action: onDeleteLocalData)
+                }
+                .settingsRowPadding()
             }
         }
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline, spacing: Space.md) {
             Text(label)
-                .font(.appText(12, weight: .medium))
-                .foregroundColor(theme.textSecondary)
-                .frame(width: 130, alignment: .trailing)
+                .foregroundStyle(theme.textSecondary)
+                .frame(width: 110, alignment: .leading)
             Text(value)
-                .font(.appText(12))
-                .foregroundColor(theme.textPrimary)
-            Spacer()
+                .foregroundStyle(theme.textPrimary)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
         }
+        .font(.appText(13))
+        .settingsRowPadding()
     }
 }

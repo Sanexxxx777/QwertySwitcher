@@ -1,11 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Replaces `LicenseView` (removed in 0.10.0 — subscription/keys dropped, the
-/// app is free and never touches the network). Same footer slot, same visual
-/// language as `AboutView`/the old license window: a short "why free" note
-/// plus a card of outbound links to the author's portfolio, storefront and
-/// Telegram.
+/// Links to the author's portfolio, storefront and Telegram, on the «О программе» page.
 struct AuthorLinksView: View {
     @Environment(\.appTheme) private var theme
 
@@ -29,52 +25,18 @@ struct AuthorLinksView: View {
         ),
         (
             "paperplane", "Написать в Telegram",
-            "@Aleksandr_NFA — вопросы, идеи, заказы",
+            "@Aleksandr_NFA: вопросы, идеи, заказы",
             "https://t.me/Aleksandr_NFA"
         ),
     ]
 
     var body: some View {
-        ZStack {
-            AppBackground()
-            content
-        }
-        .frame(width: 400, height: 360)
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            VStack(alignment: .leading, spacing: Space.xs) {
-                Text("Qwerty Switcher — бесплатно")
-                    .font(.appText(22, weight: .semibold))
-                    .foregroundStyle(theme.textPrimary)
-                Text(
-                    "Без подписки, ключей и облака. Сделал Александр Шульгин — "
-                        + "@Aleksandr_NFA, GitHub Sanexxxx777. Если приложение "
-                        + "пригодилось — загляните:"
-                )
-                .font(.appText(11))
-                .foregroundStyle(theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+        SettingsGroup(title: "Автор и проекты") {
+            ForEach(Array(Self.links.enumerated()), id: \.offset) { index, link in
+                if index > 0 { RowDivider() }
+                AuthorLinkRow(icon: link.icon, title: link.title, subtitle: link.subtitle, url: link.url)
             }
-
-            VStack(spacing: 0) {
-                ForEach(Array(Self.links.enumerated()), id: \.offset) { index, link in
-                    AuthorLinkRow(
-                        icon: link.icon, title: link.title, subtitle: link.subtitle, url: link.url
-                    )
-                    if index < Self.links.count - 1 {
-                        Rectangle().fill(theme.border).frame(height: 1)
-                    }
-                }
-            }
-            .settingsCard()
-
-            Text("Ввод обрабатывается локально и никогда не покидает Mac.")
-                .font(.appText(10))
-                .foregroundStyle(theme.textMuted)
         }
-        .padding(Space.xl)
     }
 }
 
@@ -91,27 +53,17 @@ private struct AuthorLinkRow: View {
             guard let target = URL(string: url) else { return }
             NSWorkspace.shared.open(target)
         } label: {
-            HStack(spacing: Space.sm) {
-                Image(systemName: icon)
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 20)
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(title)
-                        .font(.appText(13, weight: .medium))
-                        .foregroundStyle(theme.textPrimary)
-                    Text(subtitle)
-                        .font(.appText(11))
-                        .foregroundStyle(theme.textSecondary)
-                }
+            HStack(spacing: 12) {
+                KeyIcon(systemName: icon)
+                RowText(title: title, subtitle: subtitle)
                 Spacer()
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.textMuted)
             }
-            .padding(.horizontal, Space.md)
-            .padding(.vertical, Space.sm)
-            .background(isHovered ? theme.bgInput : Color.clear)
+            .settingsRowPadding()
+            .contentShape(Rectangle())
+            .background(theme.textPrimary.opacity(isHovered ? 0.04 : 0))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
