@@ -99,8 +99,10 @@ final class LearnedWordsStore {
     /// promotion window, which no replay of first/last dates can reproduce. `active` is recomputed
     /// from the restored entry; the cap and the dirty/persist path are the same as `recordManualFix`.
     /// Same gates as recording: learning off or an invalid key stores nothing.
-    func restoreEntry(word: String, lang: String, entry: LearnedWordEntry) {
-        guard isEnabled, isValid(word: word, lang: lang), entry.count >= 1 else { return }
+    func restoreEntry(
+        word: String, lang: String, entry: LearnedWordEntry, ignoreDisabled: Bool = false
+    ) {
+        guard (isEnabled || ignoreDisabled), isValid(word: word, lang: lang), entry.count >= 1 else { return }
         let key = makeKey(word: word, lang: lang)
         entries[key] = entry
         recomputeActive(key: key)

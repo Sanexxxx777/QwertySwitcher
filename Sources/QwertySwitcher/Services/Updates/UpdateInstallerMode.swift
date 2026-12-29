@@ -170,8 +170,9 @@ enum UpdateInstallerMode {
             log.write("could not launch install.sh: \(error)")
             return 3
         }
+        let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let output = String(data: outputData, encoding: .utf8) ?? ""
         log.write("install.sh exit=\(process.terminationStatus)\n\(output)")
 
         switch process.terminationStatus {

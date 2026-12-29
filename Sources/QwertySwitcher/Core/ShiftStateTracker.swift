@@ -19,7 +19,22 @@ struct ShiftStateTracker {
         guard keycode == 56 || keycode == 60 else { return .none }
 
         if suppressedReleases.remove(keycode) != nil {
+            if !aggregateShiftPressed {
+                leftDown = false
+                rightDown = false
+                suppressedReleases.removeAll()
+            }
             return .suppressedRelease
+        }
+
+        if !aggregateShiftPressed {
+            // macOS reports no Shift key is physically held — self-heal any
+            // missed keyUp or stale combo suppression on the opposite key.
+            let wasDown = leftDown || rightDown
+            leftDown = false
+            rightDown = false
+            suppressedReleases.removeAll()
+            return wasDown ? .up : .none
         }
 
         let isLeft = keycode == 56
@@ -28,7 +43,6 @@ struct ShiftStateTracker {
             if isLeft { leftDown = false } else { rightDown = false }
             return .up
         }
-        guard aggregateShiftPressed else { return .none }
         if isLeft { leftDown = true } else { rightDown = true }
         return .down
     }

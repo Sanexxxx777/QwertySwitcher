@@ -59,6 +59,10 @@ final class StatusBarController {
             self, selector: #selector(refreshMenu),
             name: .activeLayoutsChanged, object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(refreshMenu),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil
+        )
     }
 
     private func setupStatusItem() {

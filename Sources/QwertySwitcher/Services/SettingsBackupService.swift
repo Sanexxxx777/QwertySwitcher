@@ -52,11 +52,12 @@ struct PreferencesBackup: Codable, Equatable {
     let snippetExpansionEnabled: Bool
     let smartCaseEnabled: Bool
     let verboseLogEnabled: Bool
-    /// Optional so backups written before this key existed still decode;
+    /// Optional so backups written before these keys existed still decode;
     /// nil on import leaves the current value untouched.
     let islandInTerminalsEnabled: Bool?
-    /// Optional for the same reason.
     let letterModelEnabled: Bool?
+    var learningEnabled: Bool? = nil
+    var gameModeEnabled: Bool? = nil
     let activeLayoutIDs: [String]
     let themePreference: String
 }
@@ -127,6 +128,8 @@ final class SettingsBackupService {
                 verboseLogEnabled: prefsService.isVerboseLogEnabled,
                 islandInTerminalsEnabled: prefsService.isIslandInTerminalsEnabled,
                 letterModelEnabled: prefsService.isLetterModelEnabled,
+                learningEnabled: prefsService.isLearningEnabled,
+                gameModeEnabled: prefsService.isGameModeEnabled,
                 activeLayoutIDs: prefsService.activeLayoutIDs,
                 themePreference: prefsService.themePreference.rawValue
             ),
@@ -254,12 +257,24 @@ final class SettingsBackupService {
         if let letterModel = prefs.letterModelEnabled {
             prefsService.isLetterModelEnabled = letterModel
         }
+        if let learning = prefs.learningEnabled {
+            prefsService.isLearningEnabled = learning
+        }
+        if let gameMode = prefs.gameModeEnabled {
+            prefsService.isGameModeEnabled = gameMode
+        }
         prefsService.activeLayoutIDs = prefs.activeLayoutIDs
         prefsService.themePreference = ThemePreference(rawValue: prefs.themePreference) ?? .system
-        exceptionsService.wordExceptions = Set(backup.wordExceptions)
+        exceptionsService.wordExceptions = Set(backup.wordExceptions.map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        })
         exceptionsService.appProfiles = backup.appProfiles
         exceptionsService.autoLearned = backup.autoLearned
-        snippetService.snippets = backup.snippets
+        var normalizedSnippets: [String: String] = [:]
+        for (trigger, replacement) in backup.snippets {
+            normalizedSnippets[trigger.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] = replacement
+        }
+        snippetService.snippets = normalizedSnippets
         perAppLayoutService.isEnabled = backup.perAppLayoutEnabled
         perAppLayoutService.manualOverrides = backup.manualLayoutOverrides
         perAppLayoutService.replaceRememberedLayouts(backup.rememberedLayouts)
@@ -267,6 +282,8 @@ final class SettingsBackupService {
         // first/last dates, originApp, promotedAt): replaying `recordManualFix` at first/last
         // cannot reproduce a promoted entry that spans more than the promotion window (promoted at
         // day 1, fixed again at day 40 → the replay would reset it to count 1, inactive).
+        // Restore regardless of whether live learning is currently toggled off so importing a
+        // backup while paused/disabled never silently wipes the user's learned words.
         learnedWordsStore.removeAll()
         for entry in backup.learnedWords {
             learnedWordsStore.restoreEntry(
@@ -281,7 +298,8 @@ final class SettingsBackupService {
                     // store's lazy upgrade on first touch).
                     promotedAt: entry.promotedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
                         ?? (entry.count >= 2 ? Date(timeIntervalSince1970: TimeInterval(entry.lastConfirmed)) : nil)
-                )
+                ),
+                ignoreDisabled: true
             )
         }
         NotificationCenter.default.post(name: .settingsImported, object: self)

@@ -19,10 +19,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingController: OnboardingWindowController?
     private var healthTimer: Timer?
     private var updateController: UpdateController!
-    /// Separate from whatever `KeyboardMonitor` uses internally — Core is
-    /// read-only for this wave, so the updater gets its own instance rather
-    /// than reaching into the monitor's private state.
-    private let updateSecureInputDetector = SecureInputDetector()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         StorageMigrationService.migrateIfNeeded()
@@ -83,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             safetySnapshotProvider: { [weak self] in
                 self?.keyboardMonitor?.updateSafetySnapshot ?? (idleSeconds: 0, gameModeActive: false, replacing: true)
             },
-            secureInputProvider: { [weak self] in self?.updateSecureInputDetector.isSecureInput ?? true },
+            secureInputProvider: { [weak self] in self?.keyboardMonitor?.isSecureInputActive ?? true },
             screenLockedProvider: { ScreenLockState.isLocked }
         )
         updateController.start()
@@ -125,6 +121,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         keyboardMonitor.refreshHealth()
         startHealthPolling()
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.addObserver(
+            self, selector: #selector(handleScreensDidSleep),
+            name: NSWorkspace.screensDidSleepNotification, object: nil
+        )
+        wsCenter.addObserver(
+            self, selector: #selector(handleScreensDidWake),
+            name: NSWorkspace.screensDidWakeNotification, object: nil
+        )
 
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         NSLog("[QwertySwitcher] v\(version) Started. Dictionary: \(dictionary.stats)")
@@ -141,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         DebugLog.shared.log("APP", "shutting down")
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         healthTimer?.invalidate()
         // Mechanism A/C (learning_spec.md): flush pending in-memory
         // mutations before the process exits — the only other flush point
@@ -208,7 +214,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.keyboardMonitor?.refreshHealth()
         }
+        timer.tolerance = 0.15
         RunLoop.main.add(timer, forMode: .common)
         healthTimer = timer
+    }
+
+    @objc private func handleScreensDidSleep() {
+        healthTimer?.invalidate()
+        healthTimer = nil
+    }
+
+    @objc private func handleScreensDidWake() {
+        keyboardMonitor?.refreshHealth()
+        startHealthPolling()
     }
 }

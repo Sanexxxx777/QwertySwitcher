@@ -66,9 +66,12 @@ extension KeyboardMonitor {
         }
         return flags.contains(.maskCommand)
             && flags.contains(.maskAlternate)
+            && !flags.contains(.maskShift)
+            && !flags.contains(.maskControl)
             && keycode == 6
             && switchUndoManager.canUndo
             && !hotkeysBlocked()
+            && !secureInputDetector.isSecureInput
     }
 
     /// Compatibility adapter over `handle(_:)`, kept internal (not
@@ -186,8 +189,11 @@ extension KeyboardMonitor {
         // Cmd+Option+Z → undo last switch
         // (Plain Cmd+Z is left to the host app to avoid conflicting with its own undo stack.)
         if flags.contains(.maskCommand) && flags.contains(.maskAlternate)
+            && !flags.contains(.maskShift) && !flags.contains(.maskControl)
             && keycode == 6 && switchUndoManager.canUndo
-            && !hotkeysBlocked() {
+            && !hotkeysBlocked()
+            && !secureInputDetector.isSecureInput {
+            hotkeyManager?.markKeyPressed()
             _ = undoLastCorrection()
             return
         }

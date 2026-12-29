@@ -689,7 +689,7 @@ final class ExceptionsViewModel: ObservableObject {
     }
 
     func addCurrentApp() {
-        if let bundleID = exceptionsService.currentAppBundleID() {
+        if let bundleID = exceptionsService.lastExternalAppBundleID() {
             exceptionsService.addAppException(bundleID)
             appProfiles = exceptionsService.appProfiles
         }

@@ -56,9 +56,25 @@ final class SecureInputDetector {
     /// Safe to call from the CGEventTap callback on every keystroke: the
     /// fast tier is a direct, synchronous, no-IPC read; the AX tier below it
     /// only ever returns an already-computed cached value.
+    /// Zero-IPC check of the system WindowServer secure-input flag only.
+    /// Used by idle background health polling so no cross-process AX Mach
+    /// IPCs are dispatched when the user is not typing.
+    var isSystemSecureInput: Bool {
+        secureCheck()
+    }
+
     var isSecureInput: Bool {
         if secureCheck() { return true }
         return cachedOrRefreshingAXResult()
+    }
+
+    /// Forces the next AX tier query to refresh instead of reusing a stale
+    /// cached result across an app switch or mouse click into an AX-only
+    /// password field.
+    func invalidateCache() {
+        lock.lock()
+        lastAXCheckTime = -.infinity
+        lock.unlock()
     }
 
     private func cachedOrRefreshingAXResult() -> Bool {
@@ -85,18 +101,22 @@ final class SecureInputDetector {
         return result
     }
 
+    private static func asAXUIElement(_ ref: AnyObject?) -> AXUIElement? {
+        guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        return (ref as! AXUIElement)
+    }
+
     private static func checkAXSecureField() -> Bool {
         guard AXIsProcessTrusted() else { return false }
 
         let systemWide = AXUIElementCreateSystemWide()
         var focusedApp: AnyObject?
-        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedApp) == .success else { return false }
-        // AXUIElement is a CFType — cast via unsafeBitCast
-        let appElement: AXUIElement = unsafeBitCast(focusedApp, to: AXUIElement.self)
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedApp) == .success,
+              let appElement = asAXUIElement(focusedApp) else { return false }
 
         var focusedElement: AnyObject?
-        guard AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedElement) == .success else { return false }
-        let element: AXUIElement = unsafeBitCast(focusedElement, to: AXUIElement.self)
+        guard AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedElement) == .success,
+              let element = asAXUIElement(focusedElement) else { return false }
 
         var subrole: AnyObject?
         if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,

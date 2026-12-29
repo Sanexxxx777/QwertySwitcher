@@ -163,14 +163,23 @@ enum AXTextSelectionService {
         return pid
     }
 
+    private static func asAXUIElement(_ ref: AnyObject?) -> AXUIElement? {
+        guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        return (ref as! AXUIElement)
+    }
+
+    private static func asAXValue(_ ref: AnyObject?) -> AXValue? {
+        guard let ref, CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+        return (ref as! AXValue)
+    }
+
     static func focusedElement() -> AXUIElement? {
         let systemWide = AXUIElementCreateSystemWide()
         _ = AXUIElementSetMessagingTimeout(systemWide, axTimeoutSeconds)
         var focusedAppRef: AnyObject?
         guard AXUIElementCopyAttributeValue(
             systemWide, kAXFocusedApplicationAttribute as CFString, &focusedAppRef
-        ) == .success else { return nil }
-        let appElement = unsafeBitCast(focusedAppRef, to: AXUIElement.self)
+        ) == .success, let appElement = asAXUIElement(focusedAppRef) else { return nil }
         _ = AXUIElementSetMessagingTimeout(appElement, axTimeoutSeconds)
 
         // Chromium/Electron apps (Telegram, Slack, Discord, VSCode) never
@@ -184,8 +193,7 @@ enum AXTextSelectionService {
         var focusedRef: AnyObject?
         guard AXUIElementCopyAttributeValue(
             appElement, kAXFocusedUIElementAttribute as CFString, &focusedRef
-        ) == .success else { return nil }
-        let focusedElement = unsafeBitCast(focusedRef, to: AXUIElement.self)
+        ) == .success, let focusedElement = asAXUIElement(focusedRef) else { return nil }
         // `sendBackspacesVerified` does one round-trip PER backspace instead
         // of one per replacement — without a bound on this specific element
         // it inherits the AX default of 6s per call on an unresponsive app.
@@ -261,8 +269,7 @@ enum AXTextSelectionService {
         var rangeRef: AnyObject?
         guard AXUIElementCopyAttributeValue(
             element, kAXSelectedTextRangeAttribute as CFString, &rangeRef
-        ) == .success else { return nil }
-        let axRange = unsafeBitCast(rangeRef, to: AXValue.self)
+        ) == .success, let axRange = asAXValue(rangeRef) else { return nil }
         var cfRange = CFRange()
         guard AXValueGetType(axRange) == .cfRange,
               AXValueGetValue(axRange, .cfRange, &cfRange) else { return nil }
@@ -275,8 +282,7 @@ enum AXTextSelectionService {
         var rangeRef: AnyObject?
         guard AXUIElementCopyAttributeValue(
             element, kAXSelectedTextRangeAttribute as CFString, &rangeRef
-        ) == .success else { return nil }
-        let axRange = unsafeBitCast(rangeRef, to: AXValue.self)
+        ) == .success, let axRange = asAXValue(rangeRef) else { return nil }
         var cfRange = CFRange()
         guard AXValueGetType(axRange) == .cfRange,
               AXValueGetValue(axRange, .cfRange, &cfRange),

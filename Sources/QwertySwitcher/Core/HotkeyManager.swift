@@ -163,9 +163,12 @@ final class HotkeyManager {
         let isCapsLock = keycode == 57
         if isCapsLock {
             if prefsService.isCapsLockSwitchEnabled,
+               !hotkeysBlocked(),
                now - lastCapsLockEventTime > 0.15 {
                 lastCapsLockEventTime = now
-                handleSingleShift()
+                scheduleAction(branch: "capsLock") { [weak self] in
+                    self?.handleSingleShift()
+                }
             }
             return
         }
@@ -414,6 +417,10 @@ final class HotkeyManager {
             return
         }
         guard keyboardMonitor?.isPaused != true else { return }
+        guard keyboardMonitor?.isSecureInputActive != true else {
+            DebugLog.shared.log("HK", "doubleShift blocked: secure input")
+            return
+        }
         guard !profileBlocksHotkeys() else { return }          // per-app profile: silent, user configured it
         if gameMode.isActiveForFrontmost() {
             guard gameMode.noteDoubleShiftWhileActive() else {

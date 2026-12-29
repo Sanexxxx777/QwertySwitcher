@@ -8,6 +8,7 @@ final class StatusIndicatorController {
     static let shared = StatusIndicatorController()
     private var indicatorWindow: NSWindow?
     private var hideTimer: DispatchWorkItem?
+    private var showGeneration: UInt64 = 0
 
     func showEnabled() {
         show(icon: "checkmark.circle.fill", color: Color(red: 0.20, green: 0.78, blue: 0.35))
@@ -25,6 +26,8 @@ final class StatusIndicatorController {
 
     private func display(icon: String, color: Color) {
         hideTimer?.cancel()
+        showGeneration &+= 1
+        let generation = showGeneration
 
         let hostingView = NSHostingView(rootView: StatusBubble(icon: icon, color: color))
         let size = NSSize(width: 34, height: 34)
@@ -75,11 +78,13 @@ final class StatusIndicatorController {
 
         // Auto-hide after 1.5 seconds
         let hideWork = DispatchWorkItem { [weak self] in
+            guard let self, self.showGeneration == generation else { return }
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.4
-                self?.indicatorWindow?.animator().alphaValue = 0
-            }, completionHandler: {
-                self?.indicatorWindow?.orderOut(nil)
+                self.indicatorWindow?.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self, self.showGeneration == generation else { return }
+                self.indicatorWindow?.orderOut(nil)
             })
         }
         hideTimer = hideWork

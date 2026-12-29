@@ -38,9 +38,15 @@ final class ExceptionsService {
     private var cachedAutoLearned: [String: String]?
     private let maxAutoLearnedEntries = 1000
     private var defaultsChangeObserver: NSObjectProtocol?
+    private var appActivationObserver: NSObjectProtocol?
+    private var lastNonSelfBundleID: String?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        let ownID = Bundle.main.bundleIdentifier ?? AppIdentity.bundleIdentifier
+        if let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, front != ownID {
+            self.lastNonSelfBundleID = front
+        }
         // `queue: .main`, not `nil`: every cache read happens on the main
         // thread (the tap callback runs on the main run loop), so
         // invalidation must be serialized with those reads — a write from a
@@ -59,12 +65,42 @@ final class ExceptionsService {
             self?.cachedAppProfiles = nil
             self?.cachedAutoLearned = nil
         }
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let bundleID = app.bundleIdentifier else { return }
+            self?.recordActivatedApp(bundleID: bundleID)
+        }
     }
 
     deinit {
         if let defaultsChangeObserver {
             NotificationCenter.default.removeObserver(defaultsChangeObserver)
         }
+        if let appActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appActivationObserver)
+        }
+    }
+
+    func recordActivatedApp(bundleID: String) {
+        let ownID = Bundle.main.bundleIdentifier ?? AppIdentity.bundleIdentifier
+        guard bundleID != ownID else { return }
+        lastNonSelfBundleID = bundleID
+    }
+
+    /// Last active application that is NOT Qwerty Switcher itself — used by
+    /// the Settings button «+ Текущее приложение» (where `frontmostApplication`
+    /// is always Qwerty Switcher because the Settings window is frontmost).
+    func lastExternalAppBundleID() -> String? {
+        if let front = currentAppBundleID(),
+           front != (Bundle.main.bundleIdentifier ?? AppIdentity.bundleIdentifier) {
+            lastNonSelfBundleID = front
+            return front
+        }
+        return lastNonSelfBundleID
     }
 
     // MARK: - Word Exceptions (user-added words to never switch)

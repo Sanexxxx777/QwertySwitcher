@@ -262,6 +262,8 @@ final class KeyboardMonitor {
 
     // Stale-buffer eviction: drop accumulated keys if user paused typing too long
     var lastKeyTime: CFAbsoluteTime = 0
+    /// The last click or app switch: the focus may sit in another field since then (`refreshHealth`).
+    private var lastFocusHintTime: CFAbsoluteTime = 0
     let staleBufferTimeout: CFAbsoluteTime = 10.0 // 10 sec idle → clear
 
     // Last completed word (for Double Shift fallback after space).
@@ -442,6 +444,7 @@ final class KeyboardMonitor {
         let flushTimer = Timer(timeInterval: learningFlushInterval, repeats: true) { [weak self] _ in
             self?.flushLearning()
         }
+        flushTimer.tolerance = 5.0
         RunLoop.main.add(flushTimer, forMode: .common)
         learningFlushTimer = flushTimer
     }
@@ -714,7 +717,19 @@ final class KeyboardMonitor {
             start()
             return
         }
-        health = secureInputDetector.isSecureInput ? .secureInput : .running
+        // An idle machine needs no AX round trips to the focused app twice a
+        // second: the no-IPC WindowServer flag is enough. For 5 s after a key,
+        // a click or an app switch the AX tier keeps polling, so its cached
+        // answer is fresh when typing starts in an AX-only password field.
+        let lastActivity = max(lastKeyTime, lastFocusHintTime)
+        let recentlyActive = (CFAbsoluteTimeGetCurrent() - lastActivity) < 5.0
+        let secure: Bool
+        if !ScreenLockState.isLocked && (recentlyActive || health == .secureInput) {
+            secure = secureInputDetector.isSecureInput
+        } else {
+            secure = secureInputDetector.isSystemSecureInput
+        }
+        health = secure ? .secureInput : .running
     }
 
     func handleWordBoundary(
@@ -1502,7 +1517,16 @@ final class KeyboardMonitor {
         }
     }
 
+    var isSecureInputActive: Bool {
+        secureInputDetector.isSecureInput
+    }
+
     func invalidateEditingContext(reason: String = "unspecified") {
+        // Focus may have moved into an AX-only password field: the next check asks AX again.
+        if reason == "mouse-click" || reason == "app-activated" {
+            lastFocusHintTime = CFAbsoluteTimeGetCurrent()
+            secureInputDetector.invalidateCache()
+        }
         // Plan 013 B: before the isPaused early return — a click/app switch mid-pause must void it too.
         chordComma = nil
         if isPaused {
@@ -1702,7 +1726,7 @@ final class KeyboardMonitor {
                 recordPersonalFrequencyBump(keystrokes: keystrokes, currentLayout: ownLayout)
             }
             if prefsService.isYoficatorEnabled {
-                return applyYoficator(keystrokes: keystrokes, trigger: trigger)
+                return applyYoficator(keystrokes: keystrokes, trigger: trigger, triggerEvent: triggerEvent)
             }
             return false
 
@@ -1900,25 +1924,34 @@ final class KeyboardMonitor {
     }
 
     @discardableResult
-    private func applyYoficator(keystrokes: [BufferedKeystroke], trigger: String?) -> Bool {
+    private func applyYoficator(
+        keystrokes: [BufferedKeystroke], trigger: String?, triggerEvent: KeyEventSnapshot
+    ) -> Bool {
         guard !inPostReplacementCooldown else {
             DebugLog.shared.log("KM", "yoficator skipped: post-replacement cooldown", level: .verbose)
             return false
         }
         guard let currentLayout = languageDetector.currentRussianLayout() else { return false }
         let word = languageDetector.inputSourceManager.convertKeystrokes(keystrokes, toLayout: currentLayout)
+        guard !exceptionsService.isWordExcepted(word) else {
+            DebugLog.shared.log("KM", "yoficator skipped: word exception match", level: .verbose)
+            return false
+        }
         if let yo = yoficatorService.yoficate(word), yo != word {
             isPaused = true
+            suppressCurrentEvent = true
+            pendingUserEvents.enqueueFront(triggerEvent)
             textReplacer.replaceCurrentWord(
                 length: keystrokes.count,
                 replacement: yo,
                 targetLayout: currentLayout,
                 trailing: trigger,
-                trailingAlreadyOnScreen: true
+                trailingAlreadyOnScreen: false
             ) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success:
+                    self.pendingUserEvents.discardFront()
                     self.switchUndoManager.record(
                         originalKeycodes: keystrokes.map(\.keycode),
                         originalWord: word,
@@ -1930,8 +1963,10 @@ final class KeyboardMonitor {
                     self.statsService.recordTypoFix()
                     NotificationCenter.default.post(name: .statsUpdated, object: nil)
                 case .layoutSwitchFailed:
+                    self.pendingUserEvents.replaceFront(with: triggerEvent.asOurs)
                     DebugLog.shared.log("KM", "yoficator aborted: layout switch verification failed")
                 case .cancelled:
+                    self.pendingUserEvents.replaceFront(with: triggerEvent.asOurs)
                     DebugLog.shared.log("KM", "yoficator cancelled: editing context changed")
                 }
                 self.finishReplacement()

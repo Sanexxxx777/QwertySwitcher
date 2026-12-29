@@ -359,9 +359,12 @@ final class TextReplacer {
         count: Int,
         pacing: useconds_t,
         toPid pid: pid_t?,
-        cancellation: ReplacementCancellationToken
+        cancellation: ReplacementCancellationToken,
+        checkCancellation: Bool = true
     ) -> Bool {
-        guard !cancellation.isCancelled else { return false }
+        if checkCancellation {
+            guard !cancellation.isCancelled else { return false }
+        }
         let src = CGEventSource(stateID: .hidSystemState)
         for _ in 0..<count {
             if let kd = Self.makeSyntheticKeyEvent(source: src, virtualKey: 51, keyDown: true),
@@ -426,13 +429,19 @@ final class TextReplacer {
             usleep(pacing)
             if CFAbsoluteTimeGetCurrent() >= deadline {
                 if sent < count {
-                    _ = sendBackspaces(count: count - sent, pacing: pacing, toPid: pid, cancellation: cancellation)
+                    _ = sendBackspaces(
+                        count: count - sent, pacing: pacing, toPid: pid,
+                        cancellation: cancellation, checkCancellation: false
+                    )
                 }
                 break
             }
             guard let cur = AXTextSelectionService.selectionRange(element)?.location else {
                 if sent < count {
-                    _ = sendBackspaces(count: count - sent, pacing: pacing, toPid: pid, cancellation: cancellation)
+                    _ = sendBackspaces(
+                        count: count - sent, pacing: pacing, toPid: pid,
+                        cancellation: cancellation, checkCancellation: false
+                    )
                 }
                 break
             }

@@ -91,8 +91,8 @@ enum ContextResetPolicy {
             return [.wordModel, .runAndLead, .history, .instantGate, .sentence, .detectorContext,
                     .feedback, .island]
         case .secureInput:
-            return [.wordModel, .runAndLead, .history, .autoLearn, .sentence, .detectorContext,
-                    .feedback, .island]
+            return [.wordModel, .runAndLead, .history, .autoLearn, .undoRecord, .sentence,
+                    .detectorContext, .feedback, .island]
         case .stale:
             return [.wordModel, .runAndLead, .feedback, .island]
         case .backspace:

@@ -12,7 +12,10 @@ final class YoficatorService {
         let lowered = word.lowercased()
 
         if let yoVersion = yoWords[lowered] {
-            // Preserve original capitalization
+            // Preserve original capitalization (ALL-CAPS and Title Case)
+            if word.count > 1 && word == word.uppercased() && word != lowered {
+                return yoVersion.uppercased()
+            }
             if word.first?.isUppercase == true {
                 return yoVersion.prefix(1).uppercased() + yoVersion.dropFirst()
             }
@@ -58,8 +61,7 @@ final class YoficatorService {
             ("тяжелый", "тяжёлый"), ("тяжелая", "тяжёлая"),
             ("далекий", "далёкий"), ("далекая", "далёкая"),
 
-            // Adverbs
-            ("далеко", "далёко"),
+            // Adverbs (note: modern Russian "далеко" is standard; "далёко" is archaic/poetic)
 
             // Misc
             ("трех", "трёх"), ("четырех", "четырёх"),

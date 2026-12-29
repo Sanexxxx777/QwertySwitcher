@@ -3,14 +3,37 @@ import Foundation
 final class SnippetService {
     private let defaults: UserDefaults
     private let key = AppIdentity.keyPrefix + "snippets.v1"
+    private var cachedSnippets: [String: String]?
+    private var defaultsChangeObserver: NSObjectProtocol?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        defaultsChangeObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: defaults,
+            queue: .main
+        ) { [weak self] _ in
+            self?.cachedSnippets = nil
+        }
+    }
+
+    deinit {
+        if let defaultsChangeObserver {
+            NotificationCenter.default.removeObserver(defaultsChangeObserver)
+        }
     }
 
     var snippets: [String: String] {
-        get { defaults.dictionary(forKey: key) as? [String: String] ?? [:] }
-        set { defaults.set(newValue, forKey: key) }
+        get {
+            if let cachedSnippets { return cachedSnippets }
+            let value = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+            cachedSnippets = value
+            return value
+        }
+        set {
+            cachedSnippets = newValue
+            defaults.set(newValue, forKey: key)
+        }
     }
 
     func isValidTrigger(_ value: String) -> Bool {
