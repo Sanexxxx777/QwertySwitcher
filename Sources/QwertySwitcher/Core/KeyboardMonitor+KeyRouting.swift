@@ -139,6 +139,7 @@ extension KeyboardMonitor {
             return
         }
 
+        if event.type == .keyUp { repeatReleaseOfReplayedKey(event) }
         guard event.type == .keyDown else { return }
         lastEventWasLetter = false // plan 013 C: set again only by the buffered-letter append below
         keyDownsSinceActivation += 1
@@ -540,12 +541,43 @@ extension KeyboardMonitor {
         while !isPaused, let snapshot = pendingUserEvents.popFront() {
             if snapshot.route == .ours {
                 replaySink(snapshot)
+                noteReplayedDown(snapshot)
                 continue
             }
             let suppressHandledShortcut = handlesShortcut(snapshot)
             handle(snapshot.asReplayed)
             let suppressTrigger = consumeSuppressCurrentEvent()
-            if !(suppressHandledShortcut || suppressTrigger) { replaySink(snapshot) }
+            if !(suppressHandledShortcut || suppressTrigger) {
+                replaySink(snapshot)
+                noteReplayedDown(snapshot)
+            }
+        }
+    }
+
+    // MARK: - Second release for viewers with their own key repeat
+
+    /// Cage repeats a held key by itself (660 ms, then every 40 ms) until it sees the release.
+    /// Field log 29.12 20:35 and 30.12 10:43: a Space queued behind a rewritten "," was replayed,
+    /// its release never took effect there, and spaces ran between the next letters until the
+    /// next Space («забе  р    и»). Which layer drops the release is not known, so the key is
+    /// released once more; a release of a key that is already up types nothing.
+    private func noteReplayedDown(_ event: KeyEventSnapshot) {
+        guard event.type == .keyDown, RemoteViewerApps.repeatsKeysItself(activeAppBundleID) else { return }
+        replayedHeldKeys.insert(event.keycode)
+    }
+
+    /// Called for every keyUp, live or queued; nearly always the set is empty.
+    private func repeatReleaseOfReplayedKey(_ event: KeyEventSnapshot) {
+        guard !replayedHeldKeys.isEmpty, replayedHeldKeys.remove(event.keycode) != nil else { return }
+        let key = event.keycode == 49 ? "space" : "other"
+        let path = event.route == .replayedUser ? "queued" : "live"
+        secondReleaseScheduler { [weak self] in
+            guard let self, RemoteViewerApps.repeatsKeysItself(self.activeAppBundleID) else { return }
+            self.replaySink(KeyEventSnapshot(
+                type: .keyUp, keycode: event.keycode, flags: event.flags,
+                keyboardType: event.keyboardType, route: .ours
+            ))
+            DebugLog.shared.log("KM", "replayed key released twice key=\(key) release=\(path)")
         }
     }
 }

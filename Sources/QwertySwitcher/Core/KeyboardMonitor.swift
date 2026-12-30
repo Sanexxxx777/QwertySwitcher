@@ -34,6 +34,12 @@ final class KeyboardMonitor {
     var isPaused = false
     var pendingUserEvents = PendingUserEventQueue<KeyEventSnapshot>()
     var isDrainingPendingEvents = false
+    /// Keys replayed into a `RemoteViewerApps` window whose release is still to come (`noteReplayedDown`).
+    var replayedHeldKeys: Set<CGKeyCode> = []
+    /// The short wait before the second release; a test runs the block itself.
+    var secondReleaseScheduler: (@escaping () -> Void) -> Void = {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: $0)
+    }
     var invalidateAfterReplacement = false
 
     /// Side effect for DELIVERING a queued keystroke to the app once a paused
@@ -506,6 +512,7 @@ final class KeyboardMonitor {
     @objc func appDidActivate(_ notification: Notification) { // internal: the test harness drives it
         lastActivationAt = CFAbsoluteTimeGetCurrent()
         keyDownsSinceActivation = 0
+        replayedHeldKeys.removeAll()
         if !TestRunMode.isActive {
             activeAppBundleID = (
                 notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
