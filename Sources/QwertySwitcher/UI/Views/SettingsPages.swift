@@ -191,7 +191,7 @@ struct SoundPage: View {
                 SettingToggleRow(
                     icon: "waveform",
                     title: "Звук смены раскладки",
-                    subtitle: "отдельный, тише общего",
+                    subtitle: "и тихий сигнал после автоматического исправления",
                     isOn: $viewModel.isLayoutSoundEnabled
                 )
                 RowDivider()
@@ -352,6 +352,8 @@ private struct UpdateStatusRow: View {
         SettingRow(icon: "arrow.triangle.2.circlepath", title: controller.displayStatusText) {
             if controller.canOfferInstallButton {
                 LinkButton("Установить") { viewModel.installAvailableUpdate() }
+            } else if controller.needsManualDownload {
+                LinkButton("Скачать с сайта") { NSWorkspace.shared.open(UpdateController.storeURL) }
             } else {
                 LinkButton("Проверить сейчас") { viewModel.checkForUpdatesNow() }
             }

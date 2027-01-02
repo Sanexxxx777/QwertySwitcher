@@ -3,8 +3,9 @@
 # either local-development or Developer ID mode, and package the result as DMG.
 #
 # NOTE: In Stage 1 (self-signed) the first launch on another Mac will be
-# blocked by Gatekeeper. The bundled README.txt tells the recipient how to
-# bypass it once (right-click → Open → Open).
+# blocked by Gatekeeper. The bundled ПРОЧТИ_МЕНЯ.txt tells the recipient how to
+# allow it once: System Settings → Privacy & Security → Open Anyway on macOS 15
+# and later, right-click → Open on macOS 13 and 14.
 #
 # Usage:
 #   ./Scripts/make-dmg.sh                       # local self-signed beta
@@ -171,23 +172,25 @@ Qwerty Switcher — установка
 1. Перетащи Qwerty Switcher.app в папку "Applications" (иконка справа).
 
 2. ПЕРВЫЙ ЗАПУСК:
-   Публичная версия с Developer ID и notarization открывается обычным двойным
-   кликом. Для локальной self-signed beta macOS может показать сообщение
-   «не удалось проверить разработчика».
+   Приложение подписано сертификатом автора, а не Apple, поэтому в первый раз
+   macOS его не откроет и покажет предупреждение. Это нужно пройти один раз.
 
-   В self-signed beta разрешить запуск можно так:
-     — открой папку Applications в Finder
-     — правый клик (или Ctrl+клик) по Qwerty Switcher
-     — выбери "Открыть" (Open)
-     — в появившемся окне ещё раз нажми "Открыть"
+   macOS 15 и новее:
+     — открой Qwerty Switcher двойным кликом и закрой предупреждение
+     — открой Системные настройки → Конфиденциальность и безопасность
+     — внизу, в разделе «Безопасность», нажми «Все равно открыть»
 
-   Этот шаг нужен один раз. Последующие запуски работают обычным двойным кликом.
+   macOS 13 и 14:
+     — в папке Applications нажми на Qwerty Switcher правой кнопкой
+     — выбери «Открыть» и в появившемся окне ещё раз «Открыть»
+
+   Дальше приложение запускается обычным двойным кликом.
 
 3. РАЗРЕШЕНИЯ:
    При первом запуске откроется окно «Добро пожаловать».
    Приложению нужны два разрешения macOS:
-     — Universal Access (Accessibility) — для перехвата нажатий клавиш
-     — Input Monitoring                 — для чтения кодов клавиш
+     — «Универсальный доступ» — чтобы заменять слово на правильное
+     — «Мониторинг ввода»     — чтобы видеть нажатия клавиш
 
    Нажми кнопку "Открыть" напротив каждого разрешения и включи галочку
    в появившемся окне "Системные настройки". После выдачи обоих разрешений
@@ -315,5 +318,5 @@ if [ "$MODE" = "developerid" ]; then
     echo "Next: ./Scripts/notarize.sh dmg"
     echo "Do not distribute the DMG until notarization and stapling pass."
 else
-    echo "Local beta: the recipient may need the right-click → Open override."
+    echo "Self-signed: the first launch needs System Settings → Privacy & Security → Open Anyway."
 fi

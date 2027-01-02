@@ -227,7 +227,7 @@ final class SettingsBackupService {
             && !entry.word.isEmpty && entry.word.count <= 100 && entry.word == entry.word.lowercased()
             // Bound well above anything real usage produces: a malformed/hostile file
             // must not plant an absurd count (import restores the entry as stored).
-            && entry.count >= 1 && entry.count <= 100
+            && entry.count >= 1 && entry.count <= 1_000_000
             && entry.firstConfirmed <= entry.lastConfirmed
             // A promotion happened between the first and the last confirmation.
             && (entry.promotedAt.map { entry.firstConfirmed <= $0 && $0 <= entry.lastConfirmed } ?? true)
@@ -310,8 +310,9 @@ final class SettingsBackupService {
 
     private static func isValidBundleID(_ value: String) -> Bool {
         guard !value.isEmpty, value.count <= 255 else { return false }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_"))
-        return value.unicodeScalars.allSatisfy(allowed.contains)
+        // Whatever identifier an installed app really has, the export writes it; a stricter check
+        // here made the app refuse its own backup.
+        return value.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
     }
 }
 

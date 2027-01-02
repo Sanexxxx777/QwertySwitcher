@@ -215,26 +215,41 @@ final class InputSourceManager {
             return
         }
 
-        availableLayouts = sources.compactMap { source in
-            guard let catPtr = TISGetInputSourceProperty(source, kTISPropertyInputSourceCategory) else { return nil }
-            let cat = Unmanaged<CFString>.fromOpaque(catPtr).takeUnretainedValue() as String
-            guard cat == (kTISCategoryKeyboardInputSource as String) else { return nil }
-
-            guard let typePtr = TISGetInputSourceProperty(source, kTISPropertyInputSourceType) else { return nil }
-            let type = Unmanaged<CFString>.fromOpaque(typePtr).takeUnretainedValue() as String
-            guard type == (kTISTypeKeyboardLayout as String) else { return nil }
-
-            guard let id = getSourceID(source), let name = getSourceName(source) else { return nil }
-            let lang = Self.inferredLanguage(
-                sourceID: id,
-                languages: getSourceLanguages(source)
-            )
-
-            return KeyboardLayout(id: id, name: name, source: source, languageCode: lang)
-        }
-
+        availableLayouts = sources.compactMap(makeLayout)
         layoutsByID = Dictionary(uniqueKeysWithValues: availableLayouts.map { ($0.id, $0) })
     }
+
+    private func makeLayout(_ source: TISInputSource) -> KeyboardLayout? {
+        guard let catPtr = TISGetInputSourceProperty(source, kTISPropertyInputSourceCategory) else { return nil }
+        let cat = Unmanaged<CFString>.fromOpaque(catPtr).takeUnretainedValue() as String
+        guard cat == (kTISCategoryKeyboardInputSource as String) else { return nil }
+
+        guard let typePtr = TISGetInputSourceProperty(source, kTISPropertyInputSourceType) else { return nil }
+        let type = Unmanaged<CFString>.fromOpaque(typePtr).takeUnretainedValue() as String
+        guard type == (kTISTypeKeyboardLayout as String) else { return nil }
+
+        guard let id = getSourceID(source), let name = getSourceName(source) else { return nil }
+        let lang = Self.inferredLanguage(
+            sourceID: id,
+            languages: getSourceLanguages(source)
+        )
+
+        return KeyboardLayout(id: id, name: name, source: source, languageCode: lang)
+    }
+
+    #if DEBUG
+    /// Tests only: a layout macOS ships but this Mac has not enabled, so a run on the owner's
+    /// "Russian – PC" still covers the standard "Russian". Switching is simulated under `--test`.
+    func addInstalledLayout(id: String) -> KeyboardLayout? {
+        if let known = layoutsByID[id] { return known }
+        let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+        guard let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource],
+              let layout = sources.lazy.compactMap(makeLayout).first else { return nil }
+        availableLayouts.append(layout)
+        layoutsByID[id] = layout
+        return layout
+    }
+    #endif
 
     private func getSourceID(_ source: TISInputSource) -> String? {
         guard let ptr = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }

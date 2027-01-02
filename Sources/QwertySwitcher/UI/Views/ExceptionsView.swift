@@ -4,9 +4,11 @@ struct ExceptionsView: View {
     @ObservedObject var viewModel: ExceptionsViewModel
     @Environment(\.appTheme) private var theme
     @State private var newWord = ""
+    @State private var wordRejected = false
     @State private var selectedTab: Int
     @State private var selectedApps: Set<String> = []
     @State private var newSnippetTrigger = ""
+    @State private var snippetRejected = false
     @State private var newSnippetReplacement = ""
     @State private var showRemoveAllLearnedConfirm = false
     @State private var showRemoveAllPersonalConfirm = false
@@ -66,6 +68,15 @@ struct ExceptionsView: View {
                     .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(.horizontal, Space.page)
+            .onChange(of: newWord) { _ in wordRejected = false }
+
+            if wordRejected {
+                Text("Не добавлено: нужно от 2 до 64 знаков без пробелов и «\\», хотя бы с одной буквой.")
+                    .font(.caption)
+                    .foregroundColor(theme.accentDeep)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.page)
+            }
 
             List {
                 ForEach(viewModel.wordExceptions.sorted(), id: \.self) { word in
@@ -103,7 +114,12 @@ struct ExceptionsView: View {
     private func addWord() {
         let word = newWord.trimmingCharacters(in: .whitespaces)
         guard !word.isEmpty else { return }
-        withAnimation { viewModel.addWord(word) }
+        // A refused word stays in the field: silently clearing it looked like success.
+        let added = withAnimation { viewModel.addWord(word) }
+        guard added else {
+            wordRejected = true
+            return
+        }
         newWord = ""
     }
 
@@ -283,6 +299,9 @@ struct ExceptionsView: View {
                     ) {
                         newSnippetTrigger = ""
                         newSnippetReplacement = ""
+                        snippetRejected = false
+                    } else {
+                        snippetRejected = true
                     }
                 }
                 .buttonStyle(AmberButtonStyle())
@@ -292,6 +311,14 @@ struct ExceptionsView: View {
                 )
             }
             .padding(.horizontal, Space.page)
+
+            if snippetRejected {
+                Text("Не добавлено: команда — от 2 до 32 букв без цифр, знаков и пробелов, текст — до 2000 знаков.")
+                    .font(.caption)
+                    .foregroundColor(theme.accentDeep)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.page)
+            }
 
             TextEditor(text: $newSnippetReplacement)
                 .font(.system(size: 12))
@@ -581,6 +608,8 @@ private struct ProfileFlagButton: View {
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(help)
+        .accessibilityValue(isBlocked ? "включено" : "выключено")
     }
 }
 
@@ -678,9 +707,10 @@ final class ExceptionsViewModel: ObservableObject {
         refreshPersonalWords()
     }
 
-    func addWord(_ word: String) {
-        exceptionsService.addWordException(word)
+    func addWord(_ word: String) -> Bool {
+        let added = exceptionsService.addWordException(word)
         wordExceptions = exceptionsService.wordExceptions
+        return added
     }
 
     func removeWord(_ word: String) {

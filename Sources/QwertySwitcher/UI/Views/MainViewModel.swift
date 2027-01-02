@@ -116,8 +116,11 @@ final class MainViewModel: ObservableObject {
     @Published var isAutoStartEnabled: Bool {
         didSet {
             guard isAutoStartEnabled != autoStartService.isEnabled else { return }
-            try? autoStartService.setEnabled(isAutoStartEnabled)
+            let wanted = isAutoStartEnabled
+            try? autoStartService.setEnabled(wanted)
             isAutoStartEnabled = autoStartService.isEnabled
+            // macOS can require the user's own approval; without this the switch just sprang back.
+            if wanted, !isAutoStartEnabled { autoStartService.openLoginItemsSettings() }
         }
     }
     @Published var themePreference: ThemePreference {
@@ -137,10 +140,16 @@ final class MainViewModel: ObservableObject {
     /// previously saved `isUpdatesAutoInstallEnabled`, matching the rest of
     /// this view model's plain "one property, one preference" pattern.
     @Published var isUpdatesAutoCheckEnabled: Bool {
-        didSet { prefsService.updatesAutoCheck = isUpdatesAutoCheckEnabled }
+        didSet {
+            prefsService.updatesAutoCheck = isUpdatesAutoCheckEnabled
+            updateController.settingsChanged()
+        }
     }
     @Published var isUpdatesAutoInstallEnabled: Bool {
-        didSet { prefsService.updatesAutoInstall = isUpdatesAutoInstallEnabled }
+        didSet {
+            prefsService.updatesAutoInstall = isUpdatesAutoInstallEnabled
+            updateController.settingsChanged()
+        }
     }
     @Published var diagnosticsMessage: String?
 
@@ -365,7 +374,7 @@ final class MainViewModel: ObservableObject {
             _ = try settingsBackupService.decodeAndValidate(data)
             let confirmation = NSAlert()
             confirmation.messageText = "Импортировать настройки?"
-            confirmation.informativeText = "Текущие настройки, исключения и профили приложений будут заменены. Лицензия и логи не изменятся."
+            confirmation.informativeText = "Текущие настройки, исключения, шаблоны, выученные слова и профили приложений будут заменены. Логи не изменятся."
             confirmation.addButton(withTitle: "Импортировать")
             confirmation.addButton(withTitle: "Отмена")
             guard confirmation.runModal() == .alertFirstButtonReturn else { return }
@@ -396,6 +405,7 @@ final class MainViewModel: ObservableObject {
         isLetterModelEnabled = prefsService.isLetterModelEnabled
         isLearningEnabled = prefsService.isLearningEnabled
         isVerboseLogEnabled = prefsService.isVerboseLogEnabled
+        isGameModeEnabled = prefsService.isGameModeEnabled
         isPerAppLayoutEnabled = perAppLayoutService.isEnabled
         themePreference = prefsService.themePreference
         let activeLayouts = inputSourceManager.resolvedActiveLayouts(preferredIDs: prefsService.activeLayoutIDs)

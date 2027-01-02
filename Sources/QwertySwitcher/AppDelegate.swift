@@ -144,7 +144,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugLog.shared.log("APP", "perms accessibility=\(perms.hasAccessibility) input_mon=\(perms.hasInputMonitoring)")
     }
 
+    /// There is no Dock icon, and the menu-bar one can be out of reach (behind the notch, hidden in
+    /// the menu-bar settings). Opening the app once more is then the only way in.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let perms = PermissionsService()
+        if perms.hasAccessibility && perms.hasInputMonitoring {
+            statusBar?.showSettings()
+        } else {
+            showOnboardingWindow()
+        }
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        guard !PrivacyService.isWiped else { return }
         DebugLog.shared.log("APP", "shutting down")
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         healthTimer?.invalidate()
@@ -173,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let response = alert.runModal()
         prefsService.updatesAutoCheck = (response == .alertFirstButtonReturn)
         prefsService.updatesPromptSeen = true
+        updateController.settingsChanged()
     }
 
     // MARK: - Onboarding

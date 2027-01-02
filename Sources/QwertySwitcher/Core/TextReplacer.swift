@@ -36,9 +36,14 @@ protocol TextReplacing: AnyObject {
                             verifyBeforeErase: (() -> Bool)?,
                             completion: @escaping (TextReplacer.Result) -> Void)
     func cancelCurrentReplacement()
+    /// Process of the overlay field (Spotlight) the last replacement went to; nil for an ordinary
+    /// window. Keys queued during that replacement belong to the same field.
+    var overlayPid: pid_t? { get }
 }
 
 extension TextReplacing {
+    var overlayPid: pid_t? { nil }
+
     func replaceCurrentWord(length: Int, replacement: String, targetLayout: KeyboardLayout,
                             trailing: String?, trailingAlreadyOnScreen: Bool,
                             completion: @escaping (TextReplacer.Result) -> Void) {
@@ -89,6 +94,8 @@ final class TextReplacer {
         qos: .userInteractive
     )
     private var activeCancellation: ReplacementCancellationToken?
+    /// Main thread only; set before the completion that drains the queued keys.
+    private(set) var overlayPid: pid_t?
 
     init(inputSourceManager: InputSourceManager) {
         self.inputSourceManager = inputSourceManager
@@ -116,6 +123,7 @@ final class TextReplacer {
         let cancellation = ReplacementCancellationToken()
         activeCancellation?.cancel()
         activeCancellation = cancellation
+        overlayPid = nil
         replacementQueue.async { [weak self] in
             guard let self = self else { return }
             let plan = TextReplacementPlan(
@@ -205,6 +213,7 @@ final class TextReplacer {
                 // Deliver straight to the field's process instead.
                 overlayPid = AXTextSelectionService.overlayTargetPid(element)
                 if let overlayPid {
+                    DispatchQueue.main.sync { self.overlayPid = overlayPid }
                     DebugLog.shared.log(
                         "TR", "overlay delivery: posting to focused field pid=\(overlayPid)"
                     )

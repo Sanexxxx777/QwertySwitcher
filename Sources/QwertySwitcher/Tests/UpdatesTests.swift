@@ -281,6 +281,10 @@ enum UpdatesTests {
             "shouldCheck is true 25h after the last successful check"
         )
         TestRunner.assertTrue(
+            UpdatePolicy.tickInterval * 4 <= UpdatePolicy.failureBackoff,
+            "the timer looks often enough to keep a daily check daily"
+        )
+        TestRunner.assertTrue(
             !UpdatePolicy.shouldCheck(now: now, lastCheckAt: now.addingTimeInterval(-25 * 3600), lastFailureAt: now.addingTimeInterval(-3600), autoCheck: true),
             "a recent failure (1h ago) blocks retry even though the 24h success cadence would allow it"
         )
@@ -724,6 +728,28 @@ enum UpdatesTests {
         TestRunner.assertEqual(
             prefs.updatesLastSeenBuild, currentBuild,
             "a launch of a NEWER build still raises the floor to match"
+        )
+
+        // Markers of a failed update (audit 02.01.2027).
+        UpdateFailureNote.write(build: currentBuild + 1, version: "9.9.9")
+        UpdateStartupGuard.onNormalLaunchStarted(prefs: prefs, currentBuild: currentBuild)
+        TestRunner.assertEqual(
+            UpdateFailureNote.read(), UpdateFailureNote.Note(build: currentBuild + 1, version: "9.9.9"),
+            "the note stays while the old build keeps running"
+        )
+        UpdateFailureNote.write(build: currentBuild, version: "9.9.9")
+        UpdateStartupGuard.onNormalLaunchStarted(prefs: prefs, currentBuild: currentBuild)
+        TestRunner.assertNil(UpdateFailureNote.read(), "the note goes once that build runs after all")
+
+        let broken = UpdateTargetGuard.brokenMarkerURL()
+        try? Data().write(to: broken)
+        UpdateStartupGuard.onNormalLaunchStarted(prefs: prefs, currentBuild: currentBuild)
+        TestRunner.assertTrue(
+            FileManager.default.fileExists(atPath: broken.path), "the same build says nothing about a repaired bundle"
+        )
+        UpdateStartupGuard.onNormalLaunchStarted(prefs: prefs, currentBuild: currentBuild + 1)
+        TestRunner.assertTrue(
+            !FileManager.default.fileExists(atPath: broken.path), "a newer build installed by hand lifts the block"
         )
     }
 

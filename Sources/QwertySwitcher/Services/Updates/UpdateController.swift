@@ -12,12 +12,15 @@ final class UpdateController: ObservableObject {
         case upToDate(checkedAt: Date)
         case available(UpdateManifest)
         case downloading(UpdateManifest)
-        case readyToInstall(UpdateManifest, deferred: Bool)
+        case readyToInstall(UpdateManifest)
         /// A MANUAL "Установить" click hit a transient safety gate
         /// (secure input / mid-replacement) — retrying every few seconds
         /// until it's safe, capped at 5 minutes.
         case installPendingSafeWindow(UpdateManifest)
         case installing
+        /// The download or the installation did not work out. `manifest` is nil when all we have is
+        /// the note the helper left before reopening this copy (`UpdateFailureNote`).
+        case failed(UpdateManifest?, reason: String)
         case feedStale(validUntil: Date, checkedAt: Date)
         case systemTooOld(manifest: UpdateManifest, checkedAt: Date)
         case feedInvalid
@@ -25,6 +28,8 @@ final class UpdateController: ObservableObject {
         case cannotInstallHere
         case networkError
     }
+
+    static let storeURL = URL(string: "https://shulgin.is-a.dev/store/")!
 
     @Published private(set) var status: Status
 
@@ -53,7 +58,17 @@ final class UpdateController: ObservableObject {
         self.safetySnapshotProvider = safetySnapshotProvider
         self.secureInputProvider = secureInputProvider
         self.screenLockedProvider = screenLockedProvider
-        self.status = .idle(lastCheckAt: prefsService.updatesLastCheckAt)
+        self.status = UpdateFailureNote.read().map { .failed(nil, reason: Self.installFailedText($0.version)) }
+            ?? .idle(lastCheckAt: prefsService.updatesLastCheckAt)
+    }
+
+    private static func installFailedText(_ version: String) -> String {
+        "Не удалось установить \(version), работает прежняя версия"
+    }
+
+    /// Both switches: the second one is greyed out while the first is off, so it must not act then.
+    private var installsByItself: Bool {
+        prefsService.updatesAutoCheck && prefsService.updatesAutoInstall
     }
 
     /// Maps the (richer) UI status down to the coarse activity buckets
@@ -74,11 +89,23 @@ final class UpdateController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + UpdatePolicy.firstCheckDelay) { [weak self] in
             self?.tickScheduled()
         }
-        let timer = Timer(timeInterval: UpdatePolicy.checkInterval, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: UpdatePolicy.tickInterval, repeats: true) { [weak self] _ in
             self?.tickScheduled()
         }
         RunLoop.main.add(timer, forMode: .common)
         checkTimer = timer
+    }
+
+    /// A switch on the updates page moved: act on it now, not at the next tick.
+    func settingsChanged() {
+        switch status {
+        case .available(let manifest) where installsByItself:
+            maybeStageAndInstall(manifest: manifest, userInitiated: false)
+        case .readyToInstall where installsByItself:
+            if let pendingStagedUpdate { decideInstallTiming(staged: pendingStagedUpdate, userInitiated: false) }
+        default:
+            tickScheduled()
+        }
     }
 
     private func tickScheduled() {
@@ -117,7 +144,7 @@ final class UpdateController: ObservableObject {
     /// the automatic path but not installed yet, e.g. auto-install is off).
     func installAvailableUpdate() {
         switch status {
-        case .available(let manifest):
+        case .available(let manifest), .failed(.some(let manifest), _):
             maybeStageAndInstall(manifest: manifest, userInitiated: true)
         case .readyToInstall:
             guard let staged = pendingStagedUpdate else { return }
@@ -163,8 +190,16 @@ final class UpdateController: ObservableObject {
                 let validUntil = UpdatePolicy.parseISO8601(manifest.validUntil) ?? now
                 status = .feedStale(validUntil: validUntil, checkedAt: now)
             case .available(let manifest):
-                status = .available(manifest)
-                maybeStageAndInstall(manifest: manifest, userInitiated: false)
+                // Downloaded only for a click or with automatic installation on: the settings and
+                // the privacy text promise one small request a day.
+                if UpdateFailureNote.read()?.build == manifest.build {
+                    // The installed copy closed and came back once already; trying again by itself
+                    // would repeat that every day.
+                    status = .failed(manifest, reason: Self.installFailedText(manifest.version))
+                } else {
+                    status = .available(manifest)
+                    if installsByItself { maybeStageAndInstall(manifest: manifest, userInitiated: false) }
+                }
             }
         }
     }
@@ -175,6 +210,11 @@ final class UpdateController: ObservableObject {
         guard UpdateTargetGuard.canAutoInstall(target: installedBundle) else {
             status = .cannotInstallHere
             DebugLog.shared.log("UPD", "target not writable or marked broken — notify-only")
+            return
+        }
+        if let staged = pendingStagedUpdate, staged.manifest == manifest,
+           FileManager.default.fileExists(atPath: staged.appBundle.path) {
+            decideInstallTiming(staged: staged, userInitiated: userInitiated)
             return
         }
         status = .downloading(manifest)
@@ -192,7 +232,7 @@ final class UpdateController: ObservableObject {
             if case .identityMismatch = error {
                 status = .identityMismatch
             } else {
-                status = .available(manifest) // transient stage failure — keep offering, try again later
+                status = .failed(manifest, reason: "Не удалось загрузить \(manifest.version), попробуйте ещё раз")
             }
         case .success(let staged):
             pendingStagedUpdate = staged
@@ -205,15 +245,15 @@ final class UpdateController: ObservableObject {
             attemptManualInstall(staged: staged)
             return
         }
-        guard prefsService.updatesAutoInstall else {
-            status = .readyToInstall(staged.manifest, deferred: false)
+        guard installsByItself else {
+            status = .readyToInstall(staged.manifest)
             return
         }
         let snapshot = safetySnapshotProvider()
         let secure = secureInputProvider()
         let locked = screenLockedProvider()
         let allowed = UpdatePolicy.shouldInstallNow(
-            autoInstall: prefsService.updatesAutoInstall,
+            autoInstall: installsByItself,
             idleSeconds: snapshot.idleSeconds, secureInput: secure,
             replacing: snapshot.replacing, gameModeActive: snapshot.gameModeActive,
             screenLocked: locked
@@ -222,7 +262,7 @@ final class UpdateController: ObservableObject {
             performInstall(staged: staged)
         } else {
             logInstallDeferral(snapshot: snapshot, secure: secure, locked: locked)
-            status = .readyToInstall(staged.manifest, deferred: false)
+            status = .readyToInstall(staged.manifest)
             scheduleInstallWindowRetry(staged: staged)
         }
     }
@@ -277,7 +317,7 @@ final class UpdateController: ObservableObject {
             }
             if Date().timeIntervalSince(startedAt) >= deadline {
                 timer.invalidate()
-                self.status = .readyToInstall(staged.manifest, deferred: false)
+                self.status = .readyToInstall(staged.manifest)
                 DebugLog.shared.log("UPD", "manual install could not find a safe window within 5 minutes")
             }
         }
@@ -285,26 +325,21 @@ final class UpdateController: ObservableObject {
         manualRetryTimer = timer
     }
 
+    /// Looks for a quiet minute until one comes. It used to give up after 6 h and promise «при
+    /// следующем запуске», which no code did.
     private func scheduleInstallWindowRetry(staged: UpdateStager.StagedUpdate) {
         windowRetryTimer?.invalidate()
-        let startedAt = Date()
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
-            guard self.prefsService.updatesAutoInstall, self.pendingStagedUpdate != nil else {
+            guard self.installsByItself, self.pendingStagedUpdate != nil else {
                 timer.invalidate()
-                return
-            }
-            if Date().timeIntervalSince(startedAt) >= UpdatePolicy.deferredInstallWindow {
-                timer.invalidate()
-                self.status = .readyToInstall(staged.manifest, deferred: true)
-                DebugLog.shared.log("UPD", "install deferred to next launch after 6h with no safe window")
                 return
             }
             let snapshot = self.safetySnapshotProvider()
             let secure = self.secureInputProvider()
             let locked = self.screenLockedProvider()
             let allowed = UpdatePolicy.shouldInstallNow(
-                autoInstall: self.prefsService.updatesAutoInstall,
+                autoInstall: self.installsByItself,
                 idleSeconds: snapshot.idleSeconds, secureInput: secure,
                 replacing: snapshot.replacing, gameModeActive: snapshot.gameModeActive,
                 screenLocked: locked
@@ -330,7 +365,7 @@ final class UpdateController: ObservableObject {
                     NSApp.terminate(nil)
                 case .failure(let error):
                     DebugLog.shared.log("UPD", "install launch failed: \(error)")
-                    self?.status = .available(staged.manifest)
+                    self?.status = .failed(staged.manifest, reason: Self.installFailedText(staged.manifest.version))
                 }
             }
         }
@@ -352,15 +387,14 @@ final class UpdateController: ObservableObject {
             return "Доступна \(manifest.version)"
         case .downloading:
             return "Загружаю…"
-        case .readyToInstall(_, let deferred):
-            if !prefsService.updatesAutoInstall {
-                return "Готово к установке"
-            }
-            return deferred ? "Установится при следующем запуске" : "Установится, когда вы перестанете печатать"
+        case .readyToInstall:
+            return installsByItself ? "Установится, когда вы перестанете печатать" : "Готово к установке"
         case .installPendingSafeWindow:
             return "Установится через несколько секунд"
         case .installing:
             return "Устанавливаю…"
+        case .failed(_, let reason):
+            return reason
         case .feedStale(let validUntil, _):
             let days = max(0, Calendar.current.dateComponents([.day], from: validUntil, to: Date()).day ?? 0)
             return "Фид устарел (истёк \(days) дн. назад)"
@@ -369,9 +403,9 @@ final class UpdateController: ObservableObject {
         case .feedInvalid:
             return "Фид не прошёл проверку"
         case .identityMismatch:
-            return "Обновление подписано иначе — скачайте с витрины"
+            return "Обновление подписано иначе, его нужно скачать с сайта"
         case .cannotInstallHere:
-            return "Не могу обновить здесь — скачайте с витрины"
+            return "Здесь обновить не получится, новую версию нужно скачать с сайта"
         case .networkError:
             return "Не удалось проверить обновления"
         }
@@ -384,15 +418,20 @@ final class UpdateController: ObservableObject {
     /// claimed installation was imminent.
     var canOfferInstallButton: Bool {
         switch status {
-        case .available, .readyToInstall: return true
+        case .available, .readyToInstall, .failed(.some, _): return true
         default: return false
         }
+    }
+
+    var needsManualDownload: Bool {
+        status == .identityMismatch || status == .cannotInstallHere
     }
 
     var availableManifest: UpdateManifest? {
         switch status {
         case .available(let manifest), .downloading(let manifest): return manifest
-        case .readyToInstall(let manifest, _), .installPendingSafeWindow(let manifest): return manifest
+        case .readyToInstall(let manifest), .installPendingSafeWindow(let manifest): return manifest
+        case .failed(let manifest, _): return manifest
         default: return nil
         }
     }

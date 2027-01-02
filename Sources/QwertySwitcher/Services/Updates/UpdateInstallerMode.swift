@@ -109,7 +109,7 @@ enum UpdateInstallerMode {
 
         guard let stagedApp = findAppBundle(in: stage) else {
             log.write("no staged .app bundle found under \(stage.path)")
-            return 3
+            return giveUp(3, stage: stage, target: target)
         }
 
         // The stage lives under `~/Library/Application Support`, which any
@@ -122,8 +122,7 @@ enum UpdateInstallerMode {
         // else could have touched since.
         guard runCodesignVerify(stagedApp) else {
             log.write("refusing: staged bundle at \(stagedApp.path) fails codesign --verify — it may have been altered since staging")
-            openIfReachable(target)
-            return 13
+            return giveUp(13, stage: stage, target: target)
         }
         let stagedIdentity = DesignatedRequirement.signingIdentity(
             fromDesignatedRequirement: designatedRequirement(of: stagedApp)
@@ -133,8 +132,7 @@ enum UpdateInstallerMode {
               stagedIdentity != "unsigned"
         else {
             log.write("refusing: staged bundle's signing identity (\(stagedIdentity)) does not match the installed app's (\(precedingIdentity)) — it may have been swapped since staging")
-            openIfReachable(target)
-            return 14
+            return giveUp(14, stage: stage, target: target)
         }
 
         let stagedInstallScriptSource = stagedApp.appendingPathComponent("Contents/Resources/install.sh")
@@ -152,7 +150,7 @@ enum UpdateInstallerMode {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copiedInstallScript.path)
         } catch {
             log.write("could not copy install.sh out of the staged bundle: \(error)")
-            return 3
+            return giveUp(3, stage: stage, target: target)
         }
 
         let process = Process()
@@ -168,7 +166,7 @@ enum UpdateInstallerMode {
         process.standardError = pipe
         do { try process.run() } catch {
             log.write("could not launch install.sh: \(error)")
-            return 3
+            return giveUp(3, stage: stage, target: target)
         }
         let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
@@ -180,8 +178,7 @@ enum UpdateInstallerMode {
             break
         case 3, 4, 5, 7:
             log.write("install.sh refused before touching the bundle — nothing to roll back")
-            openIfReachable(target)
-            return process.terminationStatus
+            return giveUp(process.terminationStatus, stage: stage, target: target)
         default:
             log.write("install.sh left the bundle half-updated (exit \(process.terminationStatus)) — rolling back")
             return rollback(stage: stage, target: target, log: log)
@@ -254,8 +251,19 @@ enum UpdateInstallerMode {
             return 9
         }
         log.write("rolled back to the previous copy")
+        return giveUp(1, stage: stage, target: target)
+    }
+
+    /// The outgoing app has already quit: leave it a note and open it again. The note comes first,
+    /// the reopened copy reads it at launch.
+    private static func giveUp(_ code: Int32, stage: URL, target: URL) -> Int32 {
+        if let info = UpdateStartupGuard.stagedInfo(in: stage),
+           let build = (info["CFBundleVersion"] as? String).flatMap(Int.init),
+           let version = info["CFBundleShortVersionString"] as? String {
+            UpdateFailureNote.write(build: build, version: version)
+        }
         openIfReachable(target)
-        return 1
+        return code
     }
 
     private static func markBroken(log: HelperLog) {

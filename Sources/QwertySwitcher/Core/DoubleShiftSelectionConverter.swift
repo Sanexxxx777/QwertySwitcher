@@ -28,6 +28,18 @@ enum LayoutTextConverter {
     /// applicable, and a run with digits in it is not a dictionary word.
     private static let letterKeycodes: [UInt16] = (UInt16(0)...UInt16(50)).filter(InputBuffer.isLetterKey)
 
+    /// Keys outside those lists that carry a letter on one of these layouts («ё» of the standard
+    /// "Russian" layout is kc42). kc10 exists only on ISO keyboards; where kc50 already is a
+    /// letter («ё» on ANSI) it is left out, or «§» in plain text would turn into «ё».
+    private static func extraLetterKeycodes(
+        _ layouts: [KeyboardLayout], inputSourceManager: InputSourceManager
+    ) -> [UInt16] {
+        func isLetter(_ code: UInt16) -> Bool {
+            layouts.contains { inputSourceManager.characterForKeycode(code, layout: $0)?.first?.isLetter == true }
+        }
+        return InputBuffer.layoutDependentLetterCodes.sorted().filter { isLetter($0) && !($0 == 10 && isLetter(50)) }
+    }
+
     private static func reverseMap(
         for layout: KeyboardLayout, inputSourceManager: InputSourceManager,
         keycodes: [UInt16]
@@ -56,7 +68,8 @@ enum LayoutTextConverter {
     ) -> [BufferedKeystroke]? {
         guard !text.isEmpty else { return nil }
         let reverse = reverseMap(
-            for: layout, inputSourceManager: inputSourceManager, keycodes: letterKeycodes
+            for: layout, inputSourceManager: inputSourceManager,
+            keycodes: letterKeycodes + extraLetterKeycodes([layout], inputSourceManager: inputSourceManager)
         )
         var result: [BufferedKeystroke] = []
         result.reserveCapacity(text.count)
@@ -75,7 +88,9 @@ enum LayoutTextConverter {
     ) -> String {
         guard !text.isEmpty else { return text }
         let reverse = reverseMap(
-            for: sourceLayout, inputSourceManager: inputSourceManager, keycodes: printableKeycodes
+            for: sourceLayout, inputSourceManager: inputSourceManager,
+            keycodes: printableKeycodes
+                + extraLetterKeycodes([sourceLayout, targetLayout], inputSourceManager: inputSourceManager)
         )
         var result = ""
         result.reserveCapacity(text.count)

@@ -78,7 +78,7 @@ enum PortParityTests {
         // not keyed by language.
         guard let swiftConflict = declBlock(
             swiftText, start: "private static let conflictPairs: [String: String] = [",
-            end: "private func scoreWord("
+            end: "private static let keptWithoutContext"
         ) else {
             TestRunner.assertTrue(false, "conflictPairs declaration not found in LanguageDetector.swift — test needs updating")
             return
@@ -92,6 +92,20 @@ enum PortParityTests {
             stringDict(swiftConflict), stringDict(String(pyConflictLine)),
             "conflictPairs (Swift) == CONFLICT_PAIRS (Python)"
         )
+
+        // keptWithoutContext / KEPT_WITHOUT_CONTEXT — same shape, one line on both sides.
+        func line(_ text: String, _ prefix: String) -> String? {
+            text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { $0.hasPrefix(prefix) }
+        }
+        guard let swiftKept = line(swiftText, "private static let keptWithoutContext: [String: String] = ["),
+              let pyKept = line(pyText, "KEPT_WITHOUT_CONTEXT = {") else {
+            TestRunner.assertTrue(false, "keptWithoutContext declaration not found — test needs updating")
+            return
+        }
+        TestRunner.assertEqual(
+            stringDict(swiftKept), stringDict(pyKept), "keptWithoutContext (Swift) == KEPT_WITHOUT_CONTEXT (Python)"
+        )
+        TestRunner.assertTrue(!stringDict(swiftKept).isEmpty, "keptWithoutContext is not empty")
 
         runGoldenDecisions()
     }

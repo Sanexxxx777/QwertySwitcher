@@ -9,6 +9,11 @@ final class AutoStartService {
         return false
     }
 
+    func openLoginItemsSettings() {
+        guard #available(macOS 13.0, *) else { return }
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
     func setEnabled(_ enabled: Bool) throws {
         guard #available(macOS 13.0, *), enabled != isEnabled else { return }
         if enabled {

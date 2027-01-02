@@ -1,5 +1,9 @@
 # Qwerty Switcher
 
+**[Download for macOS](https://github.com/Sanexxxx777/QwertySwitcher/releases/latest)**
+(13 or later, Apple silicon and Intel) · [Website](https://shulgin.is-a.dev/store/en/qwerty/) ·
+[По-русски](#по-русски)
+
 Native macOS keyboard layout auto-switcher. If you type in two languages on the
 same physical keyboard — most commonly Russian on a ЙЦУКЕН/QWERTY layout — you've
 hit this: your fingers type the right word, but the OS is on the wrong layout,
@@ -20,6 +24,33 @@ you (see Privacy below). Free and offline since 0.10.0 — no license/trial.
 
 The keyboard in the window replays real corrections: every demo word is typed
 through the production `KeyboardMonitor` in the test suite, key by key.
+
+## First launch
+
+The app is signed with my own certificate, not one from Apple, so macOS stops it
+the first time. On macOS 15 and later: open the app once, dismiss the warning, then
+System Settings → Privacy & Security → **Open Anyway**. On macOS 13 and 14:
+right-click the app → Open. After that it starts normally, and updates do not ask
+for the permissions again.
+
+## По-русски
+
+Qwerty Switcher исправляет слово, набранное не в той раскладке: `ghbdtn`
+превращается в `привет` ещё до того, как вы его допечатали. Двойной Shift
+переделывает последнее слово или выделенный текст вручную. Работает без интернета,
+бесплатно, аккаунт не нужен.
+
+1. [Скачайте DMG](https://github.com/Sanexxxx777/QwertySwitcher/releases/latest) и
+   перетащите приложение в папку «Программы».
+2. Откройте его один раз и закройте предупреждение macOS. Затем: Системные настройки →
+   Конфиденциальность и безопасность → «Все равно открыть». На macOS 13 и 14 хватит
+   правого клика → «Открыть».
+3. Выдайте два разрешения, которые попросит приложение: «Универсальный доступ» и
+   «Мониторинг ввода».
+
+Нашли слово, которое исправляется неправильно?
+[Напишите в Issues](https://github.com/Sanexxxx777/QwertySwitcher/issues): что набрали,
+что получилось и в какой программе. [Страница приложения](https://shulgin.is-a.dev/store/qwerty/).
 
 ## How it works
 
@@ -51,8 +82,8 @@ through the production `KeyboardMonitor` in the test suite, key by key.
 - Local text snippets expand after a word boundary, and optional smart case
   fixes accidental `ПРивет` capitalization and sentence starts.
 - Settings, exceptions, app profiles, learned pairs, snippets, and per-app
-  layouts can be exported to a validated, versioned JSON backup. License and
-  diagnostic state are deliberately excluded.
+  layouts can be exported to a validated, versioned JSON backup. Diagnostic
+  logs are deliberately excluded.
 
 Full pipeline, scoring formula and file layout: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -93,7 +124,7 @@ swift build                     # debug build
 open "build/Qwerty Switcher.app"
 ```
 
-First launch asks for **Accessibility** and **Input Monitoring** permissions
+The app asks for **Accessibility** and **Input Monitoring** permissions
 (System Settings → Privacy & Security) — `CGEventTap` needs both to see and
 replay keystrokes. Running `./Scripts/setup-signing.sh` once creates a
 persistent self-signed code-signing identity so those permissions survive
@@ -118,9 +149,14 @@ network traffic anymore.
 
 Network is used only if you enable update checks: once a day the app fetches
 a single JSON manifest from shulgin.is-a.dev and sends nothing about you (no
-identifier, no telemetry). Installing an update stays a separate, manual
-opt-in toggle. See [`docs/SIGNING.md`](docs/SIGNING.md) for how that manifest
+identifier, no telemetry). The update itself is downloaded only when you click
+«Установить» or turn on automatic installation, a separate toggle. See [`docs/SIGNING.md`](docs/SIGNING.md) for how that manifest
 is signed and verified before anything is installed.
+
+To stop correcting words you use on purpose, the app keeps a small personal
+dictionary on your Mac: single words that are not in the built-in dictionary and
+how often you typed them, never sentences. You can view it, delete any word, or
+turn it off. «Удалить данные» in the settings erases everything the app has stored.
 
 Diagnostic logs contain decision metadata. The verbose log (off by default)
 also records key codes, so a wrong correction can be traced to the exact

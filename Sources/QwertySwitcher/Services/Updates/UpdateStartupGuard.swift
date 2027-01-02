@@ -29,7 +29,13 @@ enum UpdateStartupGuard {
     static func onNormalLaunchStarted(prefs: PreferencesService, currentBuild: Int? = nil) {
         let build = currentBuild ?? (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap(Int.init) ?? 0
         cleanupOldStages(currentBuild: build)
+        if let failed = UpdateFailureNote.read(), failed.build <= build { UpdateFailureNote.clear() }
         if build > 0 {
+            // A build this Mac has never run started from here, so the bundle was replaced by hand
+            // and is whole again. The marker used to stay for ever after one failed rollback.
+            if build > prefs.updatesLastSeenBuild {
+                try? FileManager.default.removeItem(at: UpdateTargetGuard.brokenMarkerURL())
+            }
             // CRITICAL fix (security review): a plain assignment here means
             // ANY launch of an OLDER build (e.g. a rollback the owner did on
             // purpose, or a stale second copy) would silently LOWER the
@@ -65,7 +71,7 @@ enum UpdateStartupGuard {
 
         for entry in entries {
             let name = entry.lastPathComponent
-            guard name != ".transaction", name != ".broken" else { continue }
+            guard !name.hasPrefix(".") else { continue } // markers: .transaction, .broken, .failed
             if let protectedStage, entry.path == protectedStage { continue }
 
             let created = (try? entry.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? now
@@ -80,10 +86,12 @@ enum UpdateStartupGuard {
     }
 
     private static func stagedBuild(in stageDirectory: URL) -> Int? {
+        (stagedInfo(in: stageDirectory)?["CFBundleVersion"] as? String).flatMap(Int.init)
+    }
+
+    static func stagedInfo(in stageDirectory: URL) -> NSDictionary? {
         guard let app = (try? FileManager.default.contentsOfDirectory(at: stageDirectory, includingPropertiesForKeys: nil))?
-            .first(where: { $0.pathExtension == "app" }),
-            let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
-        else { return nil }
-        return (info["CFBundleVersion"] as? String).flatMap(Int.init)
+            .first(where: { $0.pathExtension == "app" }) else { return nil }
+        return NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
     }
 }

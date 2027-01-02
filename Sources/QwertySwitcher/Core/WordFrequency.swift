@@ -50,7 +50,8 @@ final class WordFrequency {
     func bonus(_ word: String, language: String) -> Int {
         let lowered = word.lowercased()
         switch language {
-        case "ru": return topWordsRU.contains(lowered) ? 25 : 0
+        // The list is written with «е»: «ещё» got no bonus and lost to "to`" as the first word.
+        case "ru": return topWordsRU.contains(lowered.replacingOccurrences(of: "ё", with: "е")) ? 25 : 0
         case "en": return topWordsEN.contains(lowered) ? 25 : 0
         default: return 0
         }

@@ -28,6 +28,11 @@ final class InputBuffer {
         keystrokes.removeAll(keepingCapacity: true)
     }
 
+    /// The word a Backspace has just reopened (`KeyboardMonitor.reopenCompletedWord`).
+    func restore(_ word: [BufferedKeystroke]) {
+        keystrokes = word
+    }
+
     func currentWord() -> [BufferedKeystroke] { keystrokes }
 
     static func isWordBoundary(_ keycode: UInt16) -> Bool {
@@ -88,6 +93,12 @@ final class InputBuffer {
         return letterCodes.contains(keycode)
     }
 
+    /// Keys that carry a letter only on SOME Russian layouts: «ё» is 42 (`\`) on the standard
+    /// "Russian" layout and 10 on an ISO keyboard with "Russian – PC"; the phonetic layout has
+    /// «э ъ ь» on 42, 24 and 27. Which of them counts is asked of the active layouts
+    /// (`KeyboardMonitor.isLetterKey`), never assumed: on "Russian – PC" 42 is a plain backslash.
+    static let layoutDependentLetterCodes: Set<UInt16> = [10, 24, 27, 42]
+
     /// Keys that type Cyrillic letters but ASCII punctuation in Latin layouts.
     /// In ru they are letters; in en they behave as word boundaries.
     private static let cyrillicOnlyLetterCodes: Set<UInt16> = [
@@ -104,7 +115,7 @@ final class InputBuffer {
     /// Cyrillic, punctuation in Latin. Callers use this to hold back decisions
     /// that can only be settled once the rest of the word is known.
     static func isAlphabetAmbiguous(_ keycode: UInt16) -> Bool {
-        cyrillicOnlyLetterCodes.contains(keycode)
+        cyrillicOnlyLetterCodes.contains(keycode) || layoutDependentLetterCodes.contains(keycode)
     }
 
     /// Returns true if this keycode should be treated as a word-boundary / punctuation

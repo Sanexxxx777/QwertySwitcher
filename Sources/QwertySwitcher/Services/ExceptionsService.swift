@@ -118,21 +118,24 @@ final class ExceptionsService {
         }
     }
 
-    /// Validate word exception (like Caramba's regex validator)
+    /// One token without spaces: a nickname, a command, a code with digits and symbols.
+    /// No backslash: that key ends the token in `KeyboardMonitor`, such an entry could never match.
     func isValidException(_ word: String) -> Bool {
         let w = word.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard w.count >= 2, w.count <= 20 else { return false }
-        guard !w.contains("="), !w.contains("%"), !w.contains("/"), !w.contains("\\") else { return false }
+        guard w.count >= 2, w.count <= 64 else { return false }
+        guard !w.contains(where: \.isWhitespace), !w.contains("\\") else { return false }
         // Must contain at least one letter
         return w.unicodeScalars.contains { CharacterSet.letters.contains($0) }
     }
 
-    func addWordException(_ word: String) {
+    @discardableResult
+    func addWordException(_ word: String) -> Bool {
         let cleaned = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard isValidException(cleaned) else { return }
+        guard isValidException(cleaned) else { return false }
         var current = wordExceptions
         current.insert(cleaned)
         wordExceptions = current
+        return true
     }
 
     func removeWordException(_ word: String) {

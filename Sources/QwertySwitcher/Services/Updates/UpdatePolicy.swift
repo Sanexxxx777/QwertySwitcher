@@ -5,10 +5,12 @@ import Foundation
 /// these directly.
 enum UpdatePolicy {
     static let checkInterval: TimeInterval = 24 * 60 * 60
+    /// How often the cadence is looked at. It used to equal `checkInterval`, and since the last
+    /// check is stamped a little after its tick, every second tick came «too early»: 48 h, not 24.
+    static let tickInterval: TimeInterval = 60 * 60
     static let failureBackoff: TimeInterval = 6 * 60 * 60
     static let firstCheckDelay: TimeInterval = 30
     static let minIdleSecondsForAutoInstall: TimeInterval = 120
-    static let deferredInstallWindow: TimeInterval = 6 * 60 * 60
 
     /// Manual "Проверить сейчас" bypasses this entirely — it is only the gate
     /// for the automatic 24h cadence.

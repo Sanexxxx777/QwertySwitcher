@@ -64,6 +64,13 @@ extension KeyboardMonitor {
         let axWord = focusedTextProvider()
             .flatMap { CaretWordExtractor.wordBeforeCaret(text: $0.text, caretUTF16Offset: $0.caret) }
             .map(\.word)
+        // A Backspace inside the word empties the run but only shortens the buffer: with no screen
+        // to measure, the run is then just the tail and would leave the head unconverted
+        // («hабота», audit 02.01.2027). The scored path still has the whole word.
+        if axWord == nil, run.count < pendingLeadingSymbols.count + buffer.count {
+            DebugLog.shared.log("KM", "run check: run shorter than the word — falls through to the scored path")
+            return false
+        }
         if let actual = axWord, actual != modelText {
             onScreen = actual
             resynced = true

@@ -199,7 +199,10 @@ hello please thank thanks yes sorry okay welcome today tomorrow
 
 def freq_bonus(word, lang):
     table = TOP_RU if lang == "ru" else TOP_EN
-    return 25 if word.lower() in table else 0
+    word = word.lower()
+    if lang == "ru":
+        word = word.replace("ё", "е")  # Swift 0.12.3: the list is written with «е»
+    return 25 if word in table else 0
 
 
 # ============================================================================
@@ -212,11 +215,13 @@ ONE_LETTER = {
 }
 TWO_LETTER = {
     "ru": {"на", "не", "но", "он", "мы", "за", "по", "от", "до", "из", "их", "им", "ей", "ты", "вы",
-           "да", "же", "ли", "бы", "то", "ни", "ну", "со", "во", "ко", "об", "ой", "ах", "ох", "эй", "ща", "ру"},
+           "да", "же", "ли", "бы", "то", "ни", "ну", "со", "во", "ко", "об", "ой", "ах", "ох", "эй", "ща", "ру",
+           "шт", "ку", "гы", "уч"},
     "en": {"am", "an", "as", "at", "be", "by", "do", "go", "he", "hi", "id", "if", "in", "is", "it",
            "me", "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us", "we", "ex", "re"},
 }
 CONFLICT_PAIRS = {"мы": "vs", "ли": "kb", "во": "dj", "ща": "of"}
+KEPT_WITHOUT_CONTEXT = {"шт": "in", "руб": "he"}  # 0.12.3
 
 
 # ============================================================================
@@ -463,6 +468,10 @@ def detect_boundary(own_word, own_lang, context="same"):
     # русские слова. ru-контекст закрывает native lock ниже.
     if own_core and CONFLICT_PAIRS.get(own_core.lower()) == (best["core"].lower() if best["core"] else None) \
             and previous_lang is None:
+        return ("noSwitch", None, None, other_reading)
+
+    if previous_lang is None and own_core \
+            and KEPT_WITHOUT_CONTEXT.get(own_core.lower()) == (best["core"].lower() if best["core"] else None):
         return ("noSwitch", None, None, other_reading)
 
     # native-context incumbent lock (0.6.13)

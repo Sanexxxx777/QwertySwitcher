@@ -37,6 +37,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     }
 }
 
+extension Notification.Name {
+    static let settingsSectionRequested = Notification.Name(AppIdentity.keyPrefix + "settingsSectionRequested")
+}
+
 // MARK: - Window
 
 struct MainView: View {
@@ -73,6 +77,9 @@ struct MainView: View {
         }
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .ignoresSafeArea()
+        .onReceive(NotificationCenter.default.publisher(for: .settingsSectionRequested)) { note in
+            if let requested = (note.object as? String).flatMap(SettingsSection.init(rawValue:)) { section = requested }
+        }
     }
 }
 
@@ -153,6 +160,7 @@ private struct SidebarRow: View {
                 Spacer(minLength: 0)
                 if badge {
                     Circle().fill(theme.accentRed).frame(width: 7, height: 7)
+                        .accessibilityLabel("требует внимания")
                 }
             }
             .padding(.horizontal, 9)

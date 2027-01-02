@@ -250,6 +250,7 @@ extension KeyboardMonitor {
             && !gameActive
 
         if InputBuffer.isDeleteKey(keycode) {
+            if reopenCompletedWord() { return }
             if !pendingLeadingSymbols.isEmpty || lastCompletedWord != nil {
                 logContextWipe("backspace")
             }
@@ -296,6 +297,8 @@ extension KeyboardMonitor {
             // word.
             let autorepeatCountAtBoundary = wordAutorepeatCount
             let wordHadHeldKeys = autorepeatCountAtBoundary > 0
+            closedRun = runKeystrokes // the exception list still has to see the whole token
+            defer { closedRun.removeAll() }
             runKeystrokes.removeAll()
             wordAutorepeatCount = 0
             let correctable = InputBuffer.isCorrectableBoundary(keycode)
@@ -313,7 +316,8 @@ extension KeyboardMonitor {
 
         // Recorded before the branches below, so the run keeps every printable
         // keystroke regardless of how the scoring buffer chooses to slice it.
-        if InputBuffer.isLetterKey(keycode) || InputBuffer.isNumberOrSpecial(keycode) {
+        let isLetterKey = self.isLetterKey(keycode)
+        if isLetterKey || InputBuffer.isNumberOrSpecial(keycode) {
             runKeystrokes.append(BufferedKeystroke(keycode: keycode, flags: flags))
             // Game mode `longRun` evidence (spec §5 table): a run this long
             // with no word boundary at all is near-exclusively a game
@@ -356,7 +360,7 @@ extension KeyboardMonitor {
         // owner 05.08). So the key now joins the run and the decision is
         // deferred to the real boundary, where `LanguageDetector.projections`
         // weighs both readings against the dictionary.
-        let punctuationRunsOn = InputBuffer.isLetterKey(keycode)
+        let punctuationRunsOn = isLetterKey
         if !punctuationRunsOn,
            InputBuffer.isPunctuationIn(keycode: keycode, languageCode: currentLang, flags: flags) {
             let punctChar = currentLayout.flatMap {
@@ -381,7 +385,7 @@ extension KeyboardMonitor {
             return
         }
 
-        if InputBuffer.isLetterKey(keycode) {
+        if isLetterKey {
             switchUndoManager.invalidate()
             autoLearnTracker.registerNonDeletion()
             // Cheap flag check first: the keycode→character lookup runs only while an island of an
@@ -389,7 +393,9 @@ extension KeyboardMonitor {
             if pendingIslandRestore && pendingIslandOwnerEnded {
                 cancelStalePendingIsland(keycode: keycode, flags: flags, layout: currentLayout)
             }
-            if buffer.isEmpty {
+            if buffer.isEmpty, pendingLeadingSymbols.isEmpty, continueConvertedWord(layoutID: currentLayout?.id) {
+                // the word a Double Shift has just converted goes on
+            } else if buffer.isEmpty {
                 lastCompletedWord = nil
                 lastAmbiguousKeyIndex = nil
                 lastLoggedInstantSilence = nil
@@ -490,6 +496,62 @@ extension KeyboardMonitor {
             // Mechanism B reset point 6/7: navigation keys.
             resetTypingContext(.navigationKey(keycode))
         }
+    }
+
+    /// Letter keys every layout agrees on, plus the few that carry a letter only on the layouts
+    /// actually in use. Before 0.12.3 «ё» of the standard "Russian" layout (kc42) fell through to
+    /// the navigation branch and wiped the word in the middle: «приём» typed as `ghb\v` kept
+    /// only its last letter, so neither the correction nor Double Shift could fix it.
+    func isLetterKey(_ keycode: UInt16) -> Bool {
+        InputBuffer.isLetterKey(keycode)
+            || (InputBuffer.layoutDependentLetterCodes.contains(keycode) && languageDetector.rendersLetter(keycode))
+    }
+
+    /// Letters typed right after a mid-word Double Shift belong to that word. The model used to keep
+    /// only the new ones: `ghb`, Double Shift, «вет», Double Shift gave «приdtn». An empty
+    /// `trailing` means exactly that: re-armed by Double Shift, nothing typed since.
+    ///
+    /// The gate is marked corrected because the user has already decided this word by hand.
+    private func continueConvertedWord(layoutID: String?) -> Bool {
+        guard let word = lastCompletedWord, word.trailing.isEmpty, word.typedLayout.id == layoutID else { return false }
+        buffer.restore(word.keystrokes)
+        pendingLeadingSymbols = word.leadingSymbols
+        runKeystrokes = word.leadingSymbols + word.keystrokes + runKeystrokes
+        bufferTypedLayoutID = layoutID
+        lastAmbiguousKeyIndex = word.keystrokes.lastIndex { InputBuffer.isAlphabetAmbiguous($0.keycode) }.map { $0 + 1 }
+        lastLoggedInstantSilence = nil
+        instantCorrectionGate.startNewWord()
+        instantCorrectionGate.markCorrected()
+        lastCompletedWord = nil
+        return true
+    }
+
+    /// Backspace right after a finished word takes back the one character that closed it, so the
+    /// caret is at the end of that word again and the next letters continue it. Without this the
+    /// model kept only what came after: `jue`, Space, Backspace, `pjr`, Double Shift gave
+    /// «jueзок» (GitHub issue 4).
+    ///
+    /// Only for a word still on screen exactly as its keystrokes say: history is dropped by every
+    /// replacement, caret move, click and app switch, and a re-armed history (empty `trailing`)
+    /// has no closing character to take back.
+    private func reopenCompletedWord() -> Bool {
+        guard buffer.isEmpty, pendingLeadingSymbols.isEmpty,
+              let word = lastCompletedWord, word.trailing.count == 1,
+              word.typedLayout.id == languageDetector.inputSourceManager.currentLayout?.id else { return false }
+        let ownsLastSlot = lastCompletedWordSlotWrite == languageDetector.ringWriteCount
+        sentenceStartTracker.reset()
+        autoLearnTracker.registerDeletion()
+        resetTypingContext(.backspace)
+        if ownsLastSlot { languageDetector.dropLastSlot() }
+        buffer.restore(word.keystrokes)
+        pendingLeadingSymbols = word.leadingSymbols
+        runKeystrokes = word.leadingSymbols + word.keystrokes
+        bufferTypedLayoutID = word.typedLayout.id
+        lastAmbiguousKeyIndex = word.keystrokes.lastIndex { InputBuffer.isAlphabetAmbiguous($0.keycode) }.map { $0 + 1 }
+        lastLoggedInstantSilence = nil
+        instantCorrectionGate.startNewWord()
+        DebugLog.shared.log("KM", "word reopened by backspace len=\(word.keystrokes.count)", level: .verbose)
+        return true
     }
 
     func finishReplacement() {

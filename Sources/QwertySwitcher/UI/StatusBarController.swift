@@ -87,6 +87,7 @@ final class StatusBarController {
         button.image = Self.makeStatusImage(label: code, reason: reason)
         button.imagePosition = .imageOnly
         button.title = ""
+        button.setAccessibilityLabel("\(AppIdentity.displayName), \(reason.title ?? "раскладка \(languageCode)")")
         // Normal state: no hint (Sasha 10.12). A blocked state shows its reason
         // on hover via StatusHoverHint, never `toolTip` (see that file).
         hoverHint.text = reason.title.map { "\(AppIdentity.displayName) · \($0)" }
@@ -300,8 +301,14 @@ final class StatusBarController {
         rebuildMenu()
     }
 
-    @objc private func openSettings() {
+    @objc private func openSettings() { showSettings() }
+
+    /// Settings on a given page, also when the window is already open.
+    func showSettings(section: SettingsSection? = nil) {
         if let w = mainWindow, isMainWindowOpen {
+            if let section {
+                NotificationCenter.default.post(name: .settingsSectionRequested, object: section.rawValue)
+            }
             if w.isMiniaturized { w.deminiaturize(nil) }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -332,7 +339,7 @@ final class StatusBarController {
             personalFrequencyStore: keyboardMonitor.personalFreqStore
         )
 
-        let window = Self.makeSettingsWindow(MainView(viewModel: vm, wordsModel: words))
+        let window = Self.makeSettingsWindow(MainView(viewModel: vm, wordsModel: words, section: section ?? .home))
         window.center()
         trackWindowForDockIcon(window)
         window.makeKeyAndOrderFront(nil)
@@ -352,6 +359,9 @@ final class StatusBarController {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        // Opens on the Space in front, a full-screen one included. Without this it stayed on the
+        // desktop behind whenever macOS held back our activation (GitHub issue 1).
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         let host = NSHostingView(rootView: content.gammaThemedRoot())
         // The page draws under the title bar; left alone, the host adds the
         // title bar height on top and the window comes out 28 pt taller.
@@ -432,6 +442,7 @@ final class StatusBarController {
     }
 
     @objc private func checkForUpdates() {
+        showSettings(section: .app) // the answer appears there; the menu itself shows none
         updateController.checkNow()
     }
 

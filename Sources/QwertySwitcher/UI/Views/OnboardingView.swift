@@ -142,6 +142,7 @@ struct OnboardingView: View {
 
             if !granted {
                 AppButton(title: "Открыть", style: .secondary, action: openAction)
+                    .accessibilityLabel("Открыть: \(title)")
             } else {
                 Text("ВЫДАНО")
                     .font(.appText(9, weight: .bold))

@@ -31,6 +31,10 @@ final class PersonalFrequencyStore {
     private let defaults: UserDefaults
     private let persistKey = AppIdentity.keyPrefix + "personalFreq"
     private let cap = 2000
+    /// Words seen once live in memory only (`persist`) and beside the cap. Under a shared cap a full
+    /// store froze: among 2000 words of two or more uses the newcomer was the only `count == 1`
+    /// victim every time, so nothing new could be learned (owner's store, 02.01.2027).
+    private let firstSightingsCap = 500
     private let promotionThreshold = 5
 
     private var entries: [String: PersonalFrequencyEntry] = [:]
@@ -65,7 +69,7 @@ final class PersonalFrequencyStore {
             entries[key] = PersonalFrequencyEntry(count: 1, lastSeen: at, isDictionaryWord: isDictionaryWord)
             recomputePromoted(key: key)
             markDirty()
-            return enforceCap() ? .capped : .bumped
+            return enforceCap(firstSightings: true) ? .capped : .bumped
         }
 
         let wasPromoted = entry.count >= promotionThreshold
@@ -75,6 +79,7 @@ final class PersonalFrequencyStore {
         entries[key] = entry
         recomputePromoted(key: key)
         markDirty()
+        if entry.count == 2 { enforceCap(firstSightings: false) } // the word has just joined that group
         return (!wasPromoted && entry.count >= promotionThreshold) ? .promoted : .bumped
     }
 
@@ -214,23 +219,20 @@ final class PersonalFrequencyStore {
         }
     }
 
-    /// Same eviction policy as `LearnedWordsStore`: `count == 1` entries
-    /// first (oldest `lastSeen`), then plain LRU across the rest.
+    /// Plain LRU inside the group a bump has just grown: first sightings, or words used again
+    /// (see `firstSightingsCap`).
     @discardableResult
-    private func enforceCap() -> Bool {
-        guard entries.count > cap else { return false }
+    private func enforceCap(firstSightings: Bool) -> Bool {
+        let limit = firstSightings ? firstSightingsCap : cap
+        guard entries.count > limit else { return false }
+        func inGroup(_ entry: PersonalFrequencyEntry) -> Bool { (entry.count == 1) == firstSightings }
+        var excess = entries.values.reduce(0) { $0 + (inGroup($1) ? 1 : 0) } - limit
         var evictedAny = false
-        while entries.count > cap {
-            if let victim = entries.filter({ $0.value.count == 1 })
-                .min(by: { $0.value.lastSeen < $1.value.lastSeen }) {
-                entries.removeValue(forKey: victim.key)
-                promotedSet.remove(victim.key)
-                evictedAny = true
-                continue
-            }
-            guard let victim = entries.min(by: { $0.value.lastSeen < $1.value.lastSeen }) else { break }
+        while excess > 0, let victim = entries.lazy.filter({ inGroup($0.value) })
+            .min(by: { $0.value.lastSeen < $1.value.lastSeen }) {
             entries.removeValue(forKey: victim.key)
             promotedSet.remove(victim.key)
+            excess -= 1
             evictedAny = true
         }
         return evictedAny

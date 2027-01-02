@@ -128,9 +128,10 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     /// `confirmed: true` = the user pressed "Далее" with every grant in place.
-    /// `confirmed: false` = the user closed the window themselves.
+    /// `confirmed: false` = the user closed the window themselves. With both grants in place that
+    /// counts as done too: the window used to come back at every launch.
     private func finish(confirmed: Bool) {
-        if confirmed {
+        if confirmed || (permissions.hasAccessibility && permissions.hasInputMonitoring) {
             UserDefaults.standard.set(true, forKey: AppIdentity.keyPrefix + "onboardingSeen")
         }
         watcher.stopPolling()

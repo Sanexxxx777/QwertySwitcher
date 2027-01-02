@@ -371,21 +371,34 @@ enum PersonalFrequencyStoreTests {
         }
         defer { TestRunner.discardDefaultsSuite(capSuite) }
         let capStore = PersonalFrequencyStore(defaults: capDefaults)
-        for i in 0..<1_999 {
+        for i in 0..<2_000 {
             let base = t0.addingTimeInterval(TimeInterval(i) * day)
             capStore.bump(word: "pfw\(i)", lang: "en", isDictionaryWord: false, at: base)
             capStore.bump(word: "pfw\(i)", lang: "en", isDictionaryWord: false, at: base.addingTimeInterval(60))
         }
-        capStore.bump(word: "oldweak", lang: "en", isDictionaryWord: false, at: t0.addingTimeInterval(5_000 * day))
-        TestRunner.assertEqual(capStore.count, 2_000, "cap store sits exactly at cap: 1999 non-weak words + 1 weak")
+        TestRunner.assertEqual(capStore.count, 2_000, "cap store sits exactly at cap: 2000 words used twice")
 
-        let capOutcome = capStore.bump(word: "newweak", lang: "en", isDictionaryWord: false, at: t0.addingTimeInterval(6_000 * day))
-        TestRunner.assertEqual(capOutcome, .capped, "insert past cap reports an eviction")
-        TestRunner.assertNil(capStore.allEntries["en:oldweak"], "the OLDER count==1 entry is evicted first")
-        TestRunner.assertTrue(
-            capStore.allEntries["en:newweak"] != nil, "the newer weak entry survives while an older one exists"
+        // Audit 02.01.2027: the newcomer used to be the only count==1 victim of a full store, so a
+        // store like the owner's never learned another word.
+        let later = t0.addingTimeInterval(6_000 * day)
+        for step in 0..<4 {
+            capStore.bump(word: "newcomer", lang: "en", isDictionaryWord: false, at: later.addingTimeInterval(Double(step)))
+            capStore.bump(word: "passerby\(step)", lang: "en", isDictionaryWord: false, at: later.addingTimeInterval(Double(step)))
+        }
+        TestRunner.assertEqual(
+            capStore.bump(word: "newcomer", lang: "en", isDictionaryWord: false, at: later.addingTimeInterval(9)), .promoted,
+            "a full store still learns a new word, with other new words in between"
         )
-        TestRunner.assertEqual(capStore.count, 2_000, "cap store stays at cap")
+        TestRunner.assertNil(capStore.allEntries["en:pfw0"], "the word unused for the longest time made room")
+        TestRunner.assertTrue(capStore.allEntries["en:pfw1"] != nil, "one new word costs one old one")
+        TestRunner.assertEqual(
+            capStore.allEntries.values.filter { $0.count > 1 }.count, 2_000, "words used again stay at cap"
+        )
+        for i in 0..<500 {
+            capStore.bump(word: "once\(i)", lang: "en", isDictionaryWord: false, at: later.addingTimeInterval(100 + Double(i)))
+        }
+        TestRunner.assertEqual(capStore.count, 2_500, "words seen once have their own limit")
+        TestRunner.assertNil(capStore.allEntries["en:passerby0"], "the oldest single sighting goes first")
     }
 }
 

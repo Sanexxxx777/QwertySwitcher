@@ -56,7 +56,7 @@ final class KeyboardMonitor {
     /// calls this. The headless test harness overrides this to render the
     /// key on its fake screen — and must not call `handle` itself.
     /// `drainPendingUserEvents` is the only caller.
-    var replaySink: (KeyEventSnapshot) -> Void = { snapshot in
+    lazy var replaySink: (KeyEventSnapshot) -> Void = { [weak self] snapshot in
         guard let event = snapshot.makeEvent() else {
             // No fallback exists if CGEvent construction itself fails
             // system-wide — but silently dropping it here used to lose the
@@ -65,7 +65,13 @@ final class KeyboardMonitor {
             DebugLog.shared.log("KM", "WARNING: dropped a queued keystroke — CGEvent construction failed")
             return
         }
-        event.post(tap: .cgAnnotatedSessionEventTap)
+        // Typed into Spotlight or Raycast: the session tap would hand the key to the app BEHIND the
+        // panel, as it once did with the correction itself (`TextReplacer`, overlay delivery).
+        if let pid = self?.textReplacer.overlayPid {
+            event.postToPid(pid)
+        } else {
+            event.post(tap: .cgAnnotatedSessionEventTap)
+        }
     }
 
     /// Source of "the real text and caret position under the focused field",
@@ -311,6 +317,10 @@ final class KeyboardMonitor {
     // count. Trailing symbols (after the word, before the boundary) are left
     // out of scope for now — see Fix report.
     var pendingLeadingSymbols: [BufferedKeystroke] = []
+
+    /// The run (everything since the last gap) that a Space/Enter has just closed; non-empty only
+    /// while that boundary is handled.
+    var closedRun: [BufferedKeystroke] = []
 
     /// Digits typed with no letters yet ("5" in "Готово. 5 минут"): the
     /// sentence starts with the number, so smart case must not capitalize
@@ -968,7 +978,7 @@ final class KeyboardMonitor {
             return false
         }
         let typed = languageDetector.inputSourceManager.convertKeystrokes(keystrokes, toLayout: layout)
-        guard !exceptionsService.isWordExcepted(typed),
+        guard !isHeldByWordException(typed: typed, trigger: trigger),
               let replacement = SmartCaseNormalizer.normalized(
                   typed, capitalizeSentenceStart: capitalizeSentenceStart
               ) else { return false }
@@ -1000,6 +1010,33 @@ final class KeyboardMonitor {
             self.finishReplacement()
         }
         return true
+    }
+
+    /// The exception list holds a word both ways: as typed (`ghbdtn` stays `ghbdtn`) and as what it
+    /// would become. Only the result used to be checked, and only as a whole word, while instant
+    /// correction fires on the 4th letter — so the list did next to nothing (GitHub issue 2).
+    ///
+    /// Until the Space the token can still grow into a listed one, hence the prefix checks:
+    /// mid-word on every reading, at a digit or symbol (`trigger` other than Space) on the whole
+    /// token, which is what keeps `ghbdtn123` or `a=b/c` in one piece.
+    private func isHeldByWordException(
+        typed: String?, corrected: String? = nil, trigger: String? = nil, midWord: Bool = false
+    ) -> Bool {
+        let listed = exceptionsService.wordExceptions
+        guard !listed.isEmpty else { return false }
+        let readings = [typed, corrected].compactMap { $0?.lowercased() }.filter { !$0.isEmpty }
+        let cores = readings.compactMap { LanguageDetector.core(of: $0) }
+        if (readings + cores).contains(where: listed.contains) { return true }
+
+        // Everything since the last Space, unless a Backspace has cut the run short.
+        let run = closedRun.isEmpty ? runKeystrokes : closedRun
+        var open = midWord ? readings : []
+        if run.count >= buffer.count, let layout = languageDetector.inputSourceManager.currentLayout {
+            let token = languageDetector.inputSourceManager.convertKeystrokes(run, toLayout: layout).lowercased()
+            if listed.contains(token) { return true }
+            if midWord || trigger != " ", !token.isEmpty { open.append(token) }
+        }
+        return open.contains { start in listed.contains { $0.hasPrefix(start) } }
     }
 
     /// Verbose-only observability for why instant correction did NOT fire on
@@ -1053,11 +1090,11 @@ final class KeyboardMonitor {
             )
         }
 
-        if exceptionsService.isWordExcepted(result.correctedWord) {
+        let originalWord = languageDetector.lastConvertedWord(keystrokes: keystrokes)
+        if isHeldByWordException(typed: originalWord, corrected: result.correctedWord, midWord: true) {
             DebugLog.shared.log("KM", "instant skip: word exception match")
             return
         }
-        let originalWord = languageDetector.lastConvertedWord(keystrokes: keystrokes)
         if let orig = originalWord, exceptionsService.isAutoLearned(orig) {
             DebugLog.shared.log("KM", "instant skip: auto-learned exception")
             return
@@ -1681,7 +1718,13 @@ final class KeyboardMonitor {
         //  - `detect` already refuses any candidate that isn't in the
         //    dictionary, so "b" only moves because "и" is a real word, while
         //    "cd x" stays put ("ч" is not).
-        let shortWordFloor = pendingLeadingSymbols.isEmpty ? 1 : 3
+        //
+        // A lone letter touching a digit or a symbol is part of a token, not a word: "B12" became
+        // «И12», "C#" «С№», "e-mail" «у-mail», "b2b" «b2и» (audit 02.01.2027). One letter is a word
+        // only with a gap on both sides.
+        let closedByGap = trigger.map { $0.allSatisfy(\.isWhitespace) } ?? true
+        let standsAlone = closedByGap && closedRun.count <= keystrokes.count
+        let shortWordFloor = pendingLeadingSymbols.isEmpty ? (standsAlone ? 1 : 2) : 3
         guard keystrokes.count >= shortWordFloor else {
             DebugLog.shared.log("KM", "word too short (len=\(keystrokes.count))", level: .verbose)
             return false
@@ -1738,12 +1781,12 @@ final class KeyboardMonitor {
             return false
 
         case .switchTo(let layout, var correctedWord):
-            if exceptionsService.isWordExcepted(correctedWord) {
+            let originalWord = languageDetector.lastConvertedWord(keystrokes: keystrokes)
+            if isHeldByWordException(typed: originalWord, corrected: correctedWord, trigger: trigger) {
                 DebugLog.shared.log("KM", "skip: word exception match")
                 recordVetoed()
                 return false
             }
-            let originalWord = languageDetector.lastConvertedWord(keystrokes: keystrokes)
             if let orig = originalWord, exceptionsService.isAutoLearned(orig) {
                 DebugLog.shared.log("KM", "skip: auto-learned exception")
                 recordVetoed()
@@ -1940,7 +1983,7 @@ final class KeyboardMonitor {
         }
         guard let currentLayout = languageDetector.currentRussianLayout() else { return false }
         let word = languageDetector.inputSourceManager.convertKeystrokes(keystrokes, toLayout: currentLayout)
-        guard !exceptionsService.isWordExcepted(word) else {
+        guard !isHeldByWordException(typed: word, trigger: trigger) else {
             DebugLog.shared.log("KM", "yoficator skipped: word exception match", level: .verbose)
             return false
         }

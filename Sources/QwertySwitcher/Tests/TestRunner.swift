@@ -95,6 +95,7 @@ enum TestRunner {
         ChordCommaRepairTests.run()
         FirstBurstRetypeTests.run()
         FieldLog1019Tests.run()
+        Issues0102Tests.run()
         Audit1229Tests.run()
         ReplayedReleaseTests.run()
         AvalancheGuardWiringTests.run()

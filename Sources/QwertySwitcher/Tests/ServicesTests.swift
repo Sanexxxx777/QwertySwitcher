@@ -22,9 +22,11 @@ enum ExceptionsTests {
         TestRunner.assertTrue(svc.isValidException("hello"), "hello is valid")
         TestRunner.assertTrue(svc.isValidException("привет"), "привет is valid")
         TestRunner.assertTrue(!svc.isValidException("a"), "single letter invalid")
-        TestRunner.assertTrue(!svc.isValidException(String(repeating: "x", count: 30)), "too long invalid")
-        TestRunner.assertTrue(!svc.isValidException("key=value"), "= disallowed")
-        TestRunner.assertTrue(!svc.isValidException("path/file"), "/ disallowed")
+        TestRunner.assertTrue(!svc.isValidException(String(repeating: "x", count: 65)), "too long invalid")
+        TestRunner.assertTrue(svc.isValidException("key=value"), "= is part of a token")
+        TestRunner.assertTrue(svc.isValidException("path/file"), "/ is part of a token")
+        TestRunner.assertTrue(!svc.isValidException("two words"), "a phrase is not a word exception")
+        TestRunner.assertTrue(!svc.isValidException("back\\slash"), "a backslash ends the token, such an entry never matches")
         TestRunner.assertTrue(!svc.isValidException("123"), "digits-only invalid")
 
         let suite = AppIdentity.bundleIdentifier + ".tests.exceptions." + UUID().uuidString
@@ -286,6 +288,24 @@ enum SettingsBackupTests {
             }
         } else {
             TestRunner.assertTrue(false, "unsupported-version fixture encodes")
+        }
+
+        // The app must accept what it exports itself (audit 02.01.2027).
+        do {
+            exceptions.setProfile(
+                AppProfile(blockAutoSwitch: true, blockInstantCorrection: false, blockHotkeys: false),
+                for: "com.example.My App"
+            )
+            for i in 0..<150 {
+                learnedWords.recordManualFix(
+                    word: "often", lang: "en", originApp: nil, at: learnedT0.addingTimeInterval(Double(i))
+                )
+            }
+            let own = try? service.encodedBackup()
+            TestRunner.assertTrue(
+                own.flatMap { try? service.decodeAndValidate($0) } != nil,
+                "a backup with an unusual app identifier and a word fixed 150 times is accepted back"
+            )
         }
 
         if let valid = try? service.decodeAndValidate(data) {

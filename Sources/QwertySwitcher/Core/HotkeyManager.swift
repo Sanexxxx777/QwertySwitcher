@@ -467,6 +467,11 @@ final class HotkeyManager {
         // A selection can't coexist with a live run: both mouse clicks and
         // caret-moving keys wipe it, so nothing is lost by reordering.
         if keyboardMonitor?.swapLastWordInBuffer() == true { return }
+        // A correction nothing has touched since (a click, an arrow key or a shortcut drops the
+        // record, so there is no selection either): take it back before asking the clipboard.
+        // VS Code-class editors answer Cmd+C over an empty selection with the whole LINE, and the
+        // probe pasted a converted copy of it instead of undoing (audit 02.01.2027).
+        if keyboardMonitor?.switchUndoManager.canUndo == true, keyboardMonitor?.undoLastCorrection() == true { return }
         probeClipboardSelection()
     }
 

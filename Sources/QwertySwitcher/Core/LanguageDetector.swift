@@ -459,6 +459,12 @@ final class LanguageDetector {
             return .noSwitch
         }
 
+        if contextLanguageBeforeThisWord == nil,
+           let ownCore = ownCoreForOverride,
+           let twin = Self.keptWithoutContext[ownCore.lowercased()], best.core.lowercased() == twin {
+            return .noSwitch
+        }
+
         // Native-context incumbent lock. A dictionary-valid word of the
         // CURRENT layout's language, typed while that same language is
         // already the established context, is never worth overwriting — no
@@ -564,6 +570,21 @@ final class LanguageDetector {
             guard !word.isEmpty else { return nil }
             return (other, word)
         }
+    }
+
+    /// Whether the key types a letter on any active layout (`InputBuffer.layoutDependentLetterCodes`).
+    func rendersLetter(_ keycode: UInt16) -> Bool {
+        activeLayouts.contains {
+            inputSourceManager.characterForKeycode(keycode, layout: $0)?.first?.isLetter == true
+        }
+    }
+
+    /// The last word's boundary is undone (a Backspace took its Space back): its slot goes too,
+    /// or the word would count twice in the island's context once it ends for real.
+    func dropLastSlot() {
+        guard !contextSlots.isEmpty else { return }
+        contextSlots.removeLast()
+        previousWordLanguage = contextSlots.last?.lang
     }
 
     func resetContext() {
@@ -693,8 +714,12 @@ final class LanguageDetector {
         // «ру» (профи ру, .ру) — added 19.10.2026: unlisted, it lost to "he" even inside Russian
         // text («профи ру,» became «профи he?»). Deliberately NOT a conflict pair: the pairs'
         // capital-letter fallback would turn a sentence-opening English "He" into «Ру».
+        // «шт», «ку», «гы», «уч» — audit 02.01.2027: unlisted, they lost inside Russian text too
+        // («10 шт.» → "10 in/", «ку» → "re", «гы» → "us", «уч.» → "ex"). Not «ша» and «ше»: "if" and
+        // "it" typed on the Russian layout are far more common than those.
         "ru": ["на", "не", "но", "он", "мы", "за", "по", "от", "до", "из", "их", "им", "ей", "ты", "вы",
-               "да", "же", "ли", "бы", "то", "ни", "ну", "со", "во", "ко", "об", "ой", "ах", "ох", "эй", "ща", "ру"],
+               "да", "же", "ли", "бы", "то", "ни", "ну", "со", "во", "ко", "об", "ой", "ах", "ох", "эй", "ща", "ру",
+               "шт", "ку", "гы", "уч"],
         "en": ["am", "an", "as", "at", "be", "by", "do", "go", "he", "hi", "id", "if", "in", "is", "it",
                "me", "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us", "we", "ex", "re"]
     ]
@@ -712,6 +737,11 @@ final class LanguageDetector {
         "во": "dj",
         "ща": "of"
     ]
+
+    /// Typed first in an empty field (a quantity, a price) these lose to a more frequent English
+    /// twin of the same keys. With no context to lean on the typed word stays. Not
+    /// `conflictPairs`: its capital-letter rule would turn a sentence-opening "In" into «Шт».
+    private static let keptWithoutContext: [String: String] = ["шт": "in", "руб": "he"]
 
     private func scoreWord(_ word: String, language: String) -> Int {
         let lowered = word.lowercased()

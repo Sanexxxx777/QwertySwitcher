@@ -51,6 +51,18 @@ if [ -n "$(git status --porcelain 2>/dev/null || true)" ]; then
     fi
 fi
 
+# ── 0.2. The build number must be above the published one: the app refuses to
+# go back (anti-rollback), so a forgotten bump would reach nobody, silently. ──
+NEW_BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$PROJECT_DIR/Resources/Info.plist")
+if [ -f "$FEED_DIR/appcast.json" ]; then
+    LIVE_BUILD=$(python3 -c 'import base64, json, sys
+print(json.loads(base64.b64decode(json.load(open(sys.argv[1]))["manifestBase64"]))["build"])' "$FEED_DIR/appcast.json")
+    if [ "$NEW_BUILD" -le "$LIVE_BUILD" ]; then
+        echo "✗ build $NEW_BUILD is not above the published build $LIVE_BUILD — bump CFBundleVersion first"
+        exit 6
+    fi
+fi
+
 # ── 0.5. Tests must pass before a release is packaged ──
 echo "[0.5/8] Running test suite..."
 if ! ./Scripts/test.sh; then
